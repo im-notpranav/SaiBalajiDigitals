@@ -18,6 +18,7 @@ import { DAY_STATUS_FILL } from "./attendance-daily";
 import { monthSpan } from "../utils/attendance-month";
 import { staffDays, totalsOf, type DayStatus } from "./staff-days";
 import type { Cell, Fill, Sheet } from "./styled-xlsx";
+import type { TargetFilter } from "./csm-targets";
 
 /**
  * The registers under Reports (owner, 2026-12-28): Order Register, Unbilled Work, Receivables,
@@ -31,6 +32,8 @@ export interface RegisterFilters {
   phone?: string;
   /** What the file calls the client. */
   label?: string;
+  /** CSM Targets alone: what its page is narrowed by. */
+  target?: TargetFilter;
 }
 export interface Register {
   data: Record<string, unknown>;

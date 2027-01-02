@@ -17,14 +17,20 @@ import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DownloadBook } from "./MyReview";
+import { filterQuery, isFiltered, matchesTarget, NO_FILTER, TargetFilters } from "./TargetFilters";
 import { TopClientsPanel } from "./TopClients";
 
 /**
  * What each CSM billed against their target, and the incentive on what is above it (owner,
- * 2026-12-30). The Admin decides each finished month; a CSM sees their own months only.
+ * 2026-12-30). The Admin decides each finished month; a CSM sees their own months only. A target in
+ * orders shows how many were made beside the billing, which still gives the incentive (owner, 2027-01-02).
  */
 
 export const monthName = (m: string, short = false) => format(new Date(`${m}-01T00:00:00`), short ? "MMM yyyy" : "MMMM yyyy");
+/** "42 of 50 orders", for a target in orders. */
+const ordersText = (r: Pick<TargetRow, "orders_done" | "order_target">) => (r.order_target ? `${r.orders_done ?? 0} of ${r.order_target} orders` : null);
+const lastDay = (m: string) => `${m}-${new Date(Number(m.slice(0, 4)), Number(m.slice(5)), 0).getDate()}`;
 const day = (d: string) => format(new Date(`${d}T00:00:00`), "dd MMM yyyy");
 
 /** What a month's incentive is called; below the target there is nothing to decide. */
@@ -34,7 +40,7 @@ export function stateOf(r: TargetRow): { label: string; tone: Tone } {
   if (s === "PAID") return { label: "Paid", tone: "green" };
   if (s === "ELIGIBLE") return { label: r.incentive.changed ? "Decide Again" : "Eligible", tone: r.incentive.changed ? "strong" : "blue" };
   if (s === "NOT_ELIGIBLE") return { label: "Not Eligible", tone: "grey" };
-  if (r.excess <= 0) return { label: "Below Target", tone: "grey" };
+  if (r.excess <= 0) return { label: r.order_target ? "Billing Below Target" : "Below Target", tone: "grey" };
   return { label: "Not Decided", tone: "orange" };
 }
 
@@ -65,7 +71,12 @@ const canOpen = (r: TargetRow, finished: boolean) => (r.past ? r.incentive.state
 export function TargetsBoard({ month, onMonth }: { month: string; onMonth: (m: string) => void }) {
   const [open, setOpen] = useState<TargetRow | null>(null);
   const { data, isLoading, error, refetch } = useQuery(targetsQuery(month));
-  const rows = data?.rows ?? [];
+  const [filter, setFilter] = useState(NO_FILTER);
+  const filtered = isFiltered(filter);
+  const rows = (data?.rows ?? []).filter((r) => matchesTarget(r, filter));
+  // The year keeps every month of the people left in the list.
+  const year = filtered ? (data?.year ?? []).filter((r) => rows.some((x) => x.name === r.name && x.user_id === r.user_id)) : (data?.year ?? []);
+  const inOrders = rows.filter((r) => r.order_target);
   const goal = rows.filter((r) => r.target !== null);
   const sum = (of: (r: TargetRow) => number, xs = rows) => xs.reduce((n, r) => n + of(r), 0);
   const target = sum((r) => r.target!, goal), reached = sum((r) => r.achieved, goal);
@@ -76,7 +87,9 @@ export function TargetsBoard({ month, onMonth }: { month: string; onMonth: (m: s
       <div className="flex flex-wrap items-center gap-3">
         <MonthPicker month={month} onChange={onMonth} />
         {data && !data.can_decide && <p className="text-sm text-muted-foreground">The incentive is decided once the month is over.</p>}
+        <div className="sm:ml-auto"><DownloadBook name="targets" query={{ from: `${month}-01`, to: lastDay(month), ...filterQuery(filter) }} /></div>
       </div>
+      {data && <TargetFilters value={filter} onChange={setFilter} rows={data.rows} />}
       {isLoading ? (
         <LoadingState label="Loading the targets…" />
       ) : !data ? (
@@ -87,7 +100,8 @@ export function TargetsBoard({ month, onMonth }: { month: string; onMonth: (m: s
             items={[
               { label: "Target", value: rs(target), note: `${goal.length} ${goal.length === 1 ? "CSM" : "CSMs"}` },
               { label: "Achieved", value: rs(reached), note: target ? `${Math.round((reached / target) * 1000) / 10}% of the target` : "no target set" },
-              { label: "Whole company", value: rs(sum((r) => r.achieved)), note: "bills before GST, less credit notes" },
+              ...(inOrders.length ? [{ label: "Orders made", value: `${sum((r) => r.orders_done ?? 0, inOrders)} of ${sum((r) => r.order_target!, inOrders)}`, note: `${inOrders.length} ${inOrders.length === 1 ? "CSM has" : "CSMs have"} a target in orders` }] : []),
+              ...(filtered ? [] : [{ label: "Whole company", value: rs(sum((r) => r.achieved)), note: "bills before GST, less credit notes" }]),
               { label: "Incentive by the slabs", value: rs(sum((r) => r.calculated)), note: `${rs(sum((r) => (r.incentive.state === "PAID" ? r.incentive.amount - r.incentive.recovered : 0)))} paid` },
             ]}
           />
@@ -99,12 +113,12 @@ export function TargetsBoard({ month, onMonth }: { month: string; onMonth: (m: s
           )}
           <Panel title={monthName(month)} description={data.can_decide ? "Press a CSM to mark the month eligible or not, or to enter the payment." : "The month so far."} className="[&_h3]:text-base">
             {rows.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">No target and no bill in this month.</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{filtered ? "No CSM matches these filters." : "No target and no bill in this month."}</p>
             ) : (
               <MonthTable rows={rows} onOpen={(r) => canOpen(r, data.can_decide) && setOpen(r)} openable={(r) => canOpen(r, data.can_decide)} />
             )}
           </Panel>
-          <YearGrid year={data.year} onMonth={onMonth} month={month} />
+          <YearGrid year={year} onMonth={onMonth} month={month} />
           <TopClientsPanel />
           {open && <IncentiveDialog key={open.key} row={open} slabs={data.slabs} onClose={() => setOpen(null)} />}
         </>
@@ -150,8 +164,8 @@ function MonthTable({ rows, onOpen, openable }: { rows: TargetRow[]; onOpen: (r:
               return (
                 <tr key={r.key} {...rowOpen(can && (() => onOpen(r)))} className={cn("border-b last:border-0", can && [ROW_CLASS, "hover:bg-[#1d6ff2]/5"])}>
                   <td className="px-3 py-3 font-semibold">{r.name}{r.past && <span className="block text-xs font-normal text-muted-foreground">From the Excel file</span>}</td>
-                  <td className={NUM}>{r.target === null ? "—" : rs(r.target)}</td>
-                  <td className={cn(NUM, "font-bold")}>{rs(r.achieved)}{r.credit > 0 && <span className="block text-xs font-normal text-muted-foreground">{rs(r.billed)} less {rs(r.credit)}</span>}</td>
+                  <td className={NUM}>{r.target === null ? "—" : r.order_target ? <><span className="font-semibold">{r.order_target} orders</span><span className="block text-xs text-muted-foreground">Billing {rs(r.target)}</span></> : rs(r.target)}</td>
+                  <td className={cn(NUM, "font-bold")}>{rs(r.achieved)}{r.order_target && <span className="block text-sm font-semibold text-[#1557c4] dark:text-[#7db1ff]">{ordersText(r)}</span>}{r.credit > 0 && <span className="block text-xs font-normal text-muted-foreground">{rs(r.billed)} less {rs(r.credit)}</span>}</td>
                   <td className="min-w-36 px-3 py-3">{r.percent === null ? "—" : <><span className="font-semibold tabular-nums">{r.percent}%</span><Progress percent={r.percent} /></>}</td>
                   <td className={cn(NUM, r.target !== null && (r.achieved >= r.target ? "text-[#1557c4] dark:text-[#7db1ff]" : "text-[#c24e00] dark:text-[#ffa04d]"))}>{r.target === null ? "—" : rs(r.achieved - r.target)}</td>
                   <td className={cn(NUM, "font-semibold")}>{r.target === null ? "—" : rs(r.incentive.id || r.past ? r.incentive.amount : r.calculated)}</td>
@@ -198,7 +212,7 @@ function YearGrid({ year, month, onMonth }: { year: TargetRow[]; month: string; 
                   const r = year.find((x) => x.name === name && x.month === m);
                   const p = r?.percent ?? null;
                   return (
-                    <td key={m} title={r ? `${name}, ${monthName(m)}: ${inr(r.achieved)} of ${r.target ? inr(r.target) : "no target"}` : undefined} className={cn("rounded-md px-2 py-2 text-center font-semibold tabular-nums", p === null ? "bg-muted/40 text-muted-foreground" : p >= 100 ? "bg-[#1d6ff2] text-white" : p >= 75 ? "bg-[#1d6ff2]/20" : p >= 50 ? "bg-[#ff7a00]/20" : "bg-[#ff7a00]/45")}>
+                    <td key={m} title={r ? `${name}, ${monthName(m)}: ${r.order_target ? `${ordersText(r)}, billing ` : ""}${inr(r.achieved)} of ${r.target ? inr(r.target) : "no target"}` : undefined} className={cn("rounded-md px-2 py-2 text-center font-semibold tabular-nums", p === null ? "bg-muted/40 text-muted-foreground" : p >= 100 ? "bg-[#1d6ff2] text-white" : p >= 75 ? "bg-[#1d6ff2]/20" : p >= 50 ? "bg-[#ff7a00]/20" : "bg-[#ff7a00]/45")}>
                       {p === null ? "—" : `${Math.round(p)}%`}
                     </td>
                   );
@@ -251,11 +265,11 @@ function IncentiveDialog({ row: r, slabs, onClose }: { row: TargetRow; slabs: Sl
       <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{r.name}, {monthName(r.month)}</DialogTitle>
-          <DialogDescription>{r.target === null ? "No target" : `${inr(r.achieved)} achieved of ${inr(r.target)}`}</DialogDescription>
+          <DialogDescription>{r.target === null ? "No target" : `${r.order_target ? `${ordersText(r)}. Billing: ` : ""}${inr(r.achieved)} achieved of ${inr(r.target)}`}</DialogDescription>
         </DialogHeader>
         <Progress percent={r.percent} tall />
         <dl className="grid grid-cols-2 gap-2 text-sm">
-          <div className="rounded-lg border p-2.5"><dt className="text-xs text-muted-foreground">Above the target</dt><dd className="font-bold tabular-nums">{inr(r.excess)}</dd></div>
+          <div className="rounded-lg border p-2.5"><dt className="text-xs text-muted-foreground">{r.order_target ? "Billing above the target" : "Above the target"}</dt><dd className="font-bold tabular-nums">{inr(r.excess)}</dd></div>
           <div className="rounded-lg border p-2.5"><dt className="text-xs text-muted-foreground">{changed ? "Decided on the old figures" : "Incentive by the slabs"}</dt><dd className="font-bold tabular-nums">{inr(r.calculated)}</dd></div>
         </dl>
         {!r.past && <p className="text-xs text-muted-foreground">Slabs today: {slabLines(slabs).join("; ")}.</p>}
@@ -329,19 +343,22 @@ export function MyTargets({ month, onMonth }: { month: string; onMonth: (m: stri
         <section className="grid gap-4 rounded-2xl border border-[#1d6ff2]/40 bg-[#1d6ff2]/10 p-4 sm:p-6">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold">Achieved in {monthName(month)}</p>
-              <p className="text-3xl font-bold tabular-nums text-[#1557c4] sm:text-4xl dark:text-[#7db1ff]">{rs(r.achieved)}</p>
-              <p className="text-sm text-muted-foreground">of {rs(r.target!)}. Bills before GST{r.credit > 0 ? `, less ${rs(r.credit)} of credit notes` : ", less credit notes"}.</p>
+              <p className="text-sm font-semibold">{r.order_target ? "Orders made" : "Achieved"} in {monthName(month)}</p>
+              <p className="text-3xl font-bold tabular-nums text-[#1557c4] sm:text-4xl dark:text-[#7db1ff]">{r.order_target ? r.orders_done : rs(r.achieved)}</p>
+              <p className="text-sm text-muted-foreground">{r.order_target ? `of ${r.order_target} orders. Cancelled, free and lump sum orders are not counted.` : `of ${rs(r.target!)}. Bills before GST${r.credit > 0 ? `, less ${rs(r.credit)} of credit notes` : ", less credit notes"}.`}</p>
             </div>
             <p className="text-4xl font-bold tabular-nums">{r.percent}%</p>
           </div>
           <Progress percent={r.percent} tall />
           <Figures items={[
-            left > 0 ? { label: "Left to reach", value: rs(left) } : { label: "Above the target", value: rs(-left) },
+            ...(r.order_target ? [
+              r.reached ? { label: "Orders above the target", value: String(r.orders_done! - r.order_target) } : { label: "Orders left to make", value: String(r.order_target - r.orders_done!) },
+              { label: "Billed", value: rs(r.achieved), note: left > 0 ? `${rs(left)} more before the incentive starts` : `${rs(-left)} above ${rs(r.target!)}` },
+            ] : [left > 0 ? { label: "Left to reach", value: rs(left) } : { label: "Above the target", value: rs(-left) }]),
             { label: "Incentive", value: rs(r.incentive.id || r.past ? r.incentive.amount : r.calculated), note: stateOf(r).label },
             ...(r.incentive.to_recover > 0 ? [{ label: "To be taken back", value: rs(r.incentive.to_recover), note: "after credit notes" }] : []),
           ]} />
-          <p className="text-sm text-muted-foreground">On what you bill above the target: {slabLines(data.slabs).join("; ")}.</p>
+          <p className="text-sm text-muted-foreground">On what you bill above {r.order_target ? rs(r.target!) : "the target"}: {slabLines(data.slabs).join("; ")}.</p>
         </section>
       )}
       {year.length > 0 && <Panel title="The financial year" className="[&_h3]:text-base"><MonthTable rows={year.map((x) => ({ ...x, name: monthName(x.month) }))} onOpen={() => {}} openable={() => false} /></Panel>}

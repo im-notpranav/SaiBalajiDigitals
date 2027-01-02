@@ -22,8 +22,10 @@ import { Route as PortalMyPayRouteImport } from './routes/_portal.my-pay'
 import { Route as PortalNotesRouteImport } from './routes/_portal.notes'
 import { Route as PortalPayrollRouteImport } from './routes/_portal.payroll'
 import { Route as PortalPendingTasksRouteImport } from './routes/_portal.pending-tasks'
+import { Route as PortalPettyCashRouteImport } from './routes/_portal.petty-cash'
 import { Route as PortalProfileRouteImport } from './routes/_portal.profile'
 import { Route as PortalSheetRouteImport } from './routes/_portal.sheet'
+import { Route as PortalStockRouteImport } from './routes/_portal.stock'
 import { Route as GoSplatRouteImport } from './routes/go.$'
 import { Route as PortalAccountantBillingRouteImport } from './routes/_portal.accountant.billing'
 import { Route as PortalAccountantBillsRouteImport } from './routes/_portal.accountant.bills'
@@ -147,6 +149,12 @@ import { Route as PortalFieldLeaveRouteImport } from './routes/_portal.field.lea
 import { Route as PortalFieldNotificationsRouteImport } from './routes/_portal.field.notifications'
 import { Route as PortalFieldPaymentsRouteImport } from './routes/_portal.field.payments'
 import { Route as PortalFieldRecceRouteImport } from './routes/_portal.field.recce'
+import { Route as PortalInventoryDashboardRouteImport } from './routes/_portal.inventory.dashboard'
+import { Route as PortalInventoryGiveRouteImport } from './routes/_portal.inventory.give'
+import { Route as PortalInventoryNotificationsRouteImport } from './routes/_portal.inventory.notifications'
+import { Route as PortalInventoryPurchasesRouteImport } from './routes/_portal.inventory.purchases'
+import { Route as PortalPettyDashboardRouteImport } from './routes/_portal.petty.dashboard'
+import { Route as PortalPettyNotificationsRouteImport } from './routes/_portal.petty.notifications'
 import { Route as PortalProdManagerAssignRouteImport } from './routes/_portal.prod-manager.assign'
 import { Route as PortalProdManagerCompletedRouteImport } from './routes/_portal.prod-manager.completed'
 import { Route as PortalProdManagerDashboardRouteImport } from './routes/_portal.prod-manager.dashboard'
@@ -254,6 +262,11 @@ const PortalPendingTasksRoute = PortalPendingTasksRouteImport.update({
   path: '/pending-tasks',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalPettyCashRoute = PortalPettyCashRouteImport.update({
+  id: '/petty-cash',
+  path: '/petty-cash',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalProfileRoute = PortalProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -262,6 +275,11 @@ const PortalProfileRoute = PortalProfileRouteImport.update({
 const PortalSheetRoute = PortalSheetRouteImport.update({
   id: '/sheet',
   path: '/sheet',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalStockRoute = PortalStockRouteImport.update({
+  id: '/stock',
+  path: '/stock',
   getParentRoute: () => PortalRoute,
 } as any)
 const GoSplatRoute = GoSplatRouteImport.update({
@@ -910,6 +928,40 @@ const PortalFieldRecceRoute = PortalFieldRecceRouteImport.update({
   path: '/field/recce',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalInventoryDashboardRoute =
+  PortalInventoryDashboardRouteImport.update({
+    id: '/inventory/dashboard',
+    path: '/inventory/dashboard',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalInventoryGiveRoute = PortalInventoryGiveRouteImport.update({
+  id: '/inventory/give',
+  path: '/inventory/give',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalInventoryNotificationsRoute =
+  PortalInventoryNotificationsRouteImport.update({
+    id: '/inventory/notifications',
+    path: '/inventory/notifications',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalInventoryPurchasesRoute =
+  PortalInventoryPurchasesRouteImport.update({
+    id: '/inventory/purchases',
+    path: '/inventory/purchases',
+    getParentRoute: () => PortalRoute,
+  } as any)
+const PortalPettyDashboardRoute = PortalPettyDashboardRouteImport.update({
+  id: '/petty/dashboard',
+  path: '/petty/dashboard',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPettyNotificationsRoute =
+  PortalPettyNotificationsRouteImport.update({
+    id: '/petty/notifications',
+    path: '/petty/notifications',
+    getParentRoute: () => PortalRoute,
+  } as any)
 const PortalProdManagerAssignRoute = PortalProdManagerAssignRouteImport.update({
   id: '/prod-manager/assign',
   path: '/prod-manager/assign',
@@ -1159,8 +1211,10 @@ export interface FileRoutesByFullPath {
   '/notes': typeof PortalNotesRoute
   '/payroll': typeof PortalPayrollRoute
   '/pending-tasks': typeof PortalPendingTasksRoute
+  '/petty-cash': typeof PortalPettyCashRoute
   '/profile': typeof PortalProfileRoute
   '/sheet': typeof PortalSheetRoute
+  '/stock': typeof PortalStockRoute
   '/go/$': typeof GoSplatRoute
   '/accountant/billing': typeof PortalAccountantBillingRoute
   '/accountant/bills': typeof PortalAccountantBillsRoute
@@ -1284,6 +1338,12 @@ export interface FileRoutesByFullPath {
   '/field/notifications': typeof PortalFieldNotificationsRoute
   '/field/payments': typeof PortalFieldPaymentsRoute
   '/field/recce': typeof PortalFieldRecceRoute
+  '/inventory/dashboard': typeof PortalInventoryDashboardRoute
+  '/inventory/give': typeof PortalInventoryGiveRoute
+  '/inventory/notifications': typeof PortalInventoryNotificationsRoute
+  '/inventory/purchases': typeof PortalInventoryPurchasesRoute
+  '/petty/dashboard': typeof PortalPettyDashboardRoute
+  '/petty/notifications': typeof PortalPettyNotificationsRoute
   '/prod-manager/assign': typeof PortalProdManagerAssignRoute
   '/prod-manager/completed': typeof PortalProdManagerCompletedRoute
   '/prod-manager/dashboard': typeof PortalProdManagerDashboardRoute
@@ -1340,8 +1400,10 @@ export interface FileRoutesByTo {
   '/notes': typeof PortalNotesRoute
   '/payroll': typeof PortalPayrollRoute
   '/pending-tasks': typeof PortalPendingTasksRoute
+  '/petty-cash': typeof PortalPettyCashRoute
   '/profile': typeof PortalProfileRoute
   '/sheet': typeof PortalSheetRoute
+  '/stock': typeof PortalStockRoute
   '/go/$': typeof GoSplatRoute
   '/accountant/billing': typeof PortalAccountantBillingRoute
   '/accountant/bills': typeof PortalAccountantBillsRoute
@@ -1465,6 +1527,12 @@ export interface FileRoutesByTo {
   '/field/notifications': typeof PortalFieldNotificationsRoute
   '/field/payments': typeof PortalFieldPaymentsRoute
   '/field/recce': typeof PortalFieldRecceRoute
+  '/inventory/dashboard': typeof PortalInventoryDashboardRoute
+  '/inventory/give': typeof PortalInventoryGiveRoute
+  '/inventory/notifications': typeof PortalInventoryNotificationsRoute
+  '/inventory/purchases': typeof PortalInventoryPurchasesRoute
+  '/petty/dashboard': typeof PortalPettyDashboardRoute
+  '/petty/notifications': typeof PortalPettyNotificationsRoute
   '/prod-manager/assign': typeof PortalProdManagerAssignRoute
   '/prod-manager/completed': typeof PortalProdManagerCompletedRoute
   '/prod-manager/dashboard': typeof PortalProdManagerDashboardRoute
@@ -1523,8 +1591,10 @@ export interface FileRoutesById {
   '/_portal/notes': typeof PortalNotesRoute
   '/_portal/payroll': typeof PortalPayrollRoute
   '/_portal/pending-tasks': typeof PortalPendingTasksRoute
+  '/_portal/petty-cash': typeof PortalPettyCashRoute
   '/_portal/profile': typeof PortalProfileRoute
   '/_portal/sheet': typeof PortalSheetRoute
+  '/_portal/stock': typeof PortalStockRoute
   '/go/$': typeof GoSplatRoute
   '/_portal/accountant/billing': typeof PortalAccountantBillingRoute
   '/_portal/accountant/bills': typeof PortalAccountantBillsRoute
@@ -1648,6 +1718,12 @@ export interface FileRoutesById {
   '/_portal/field/notifications': typeof PortalFieldNotificationsRoute
   '/_portal/field/payments': typeof PortalFieldPaymentsRoute
   '/_portal/field/recce': typeof PortalFieldRecceRoute
+  '/_portal/inventory/dashboard': typeof PortalInventoryDashboardRoute
+  '/_portal/inventory/give': typeof PortalInventoryGiveRoute
+  '/_portal/inventory/notifications': typeof PortalInventoryNotificationsRoute
+  '/_portal/inventory/purchases': typeof PortalInventoryPurchasesRoute
+  '/_portal/petty/dashboard': typeof PortalPettyDashboardRoute
+  '/_portal/petty/notifications': typeof PortalPettyNotificationsRoute
   '/_portal/prod-manager/assign': typeof PortalProdManagerAssignRoute
   '/_portal/prod-manager/completed': typeof PortalProdManagerCompletedRoute
   '/_portal/prod-manager/dashboard': typeof PortalProdManagerDashboardRoute
@@ -1706,8 +1782,10 @@ export interface FileRouteTypes {
     | '/notes'
     | '/payroll'
     | '/pending-tasks'
+    | '/petty-cash'
     | '/profile'
     | '/sheet'
+    | '/stock'
     | '/go/$'
     | '/accountant/billing'
     | '/accountant/bills'
@@ -1831,6 +1909,12 @@ export interface FileRouteTypes {
     | '/field/notifications'
     | '/field/payments'
     | '/field/recce'
+    | '/inventory/dashboard'
+    | '/inventory/give'
+    | '/inventory/notifications'
+    | '/inventory/purchases'
+    | '/petty/dashboard'
+    | '/petty/notifications'
     | '/prod-manager/assign'
     | '/prod-manager/completed'
     | '/prod-manager/dashboard'
@@ -1887,8 +1971,10 @@ export interface FileRouteTypes {
     | '/notes'
     | '/payroll'
     | '/pending-tasks'
+    | '/petty-cash'
     | '/profile'
     | '/sheet'
+    | '/stock'
     | '/go/$'
     | '/accountant/billing'
     | '/accountant/bills'
@@ -2012,6 +2098,12 @@ export interface FileRouteTypes {
     | '/field/notifications'
     | '/field/payments'
     | '/field/recce'
+    | '/inventory/dashboard'
+    | '/inventory/give'
+    | '/inventory/notifications'
+    | '/inventory/purchases'
+    | '/petty/dashboard'
+    | '/petty/notifications'
     | '/prod-manager/assign'
     | '/prod-manager/completed'
     | '/prod-manager/dashboard'
@@ -2069,8 +2161,10 @@ export interface FileRouteTypes {
     | '/_portal/notes'
     | '/_portal/payroll'
     | '/_portal/pending-tasks'
+    | '/_portal/petty-cash'
     | '/_portal/profile'
     | '/_portal/sheet'
+    | '/_portal/stock'
     | '/go/$'
     | '/_portal/accountant/billing'
     | '/_portal/accountant/bills'
@@ -2194,6 +2288,12 @@ export interface FileRouteTypes {
     | '/_portal/field/notifications'
     | '/_portal/field/payments'
     | '/_portal/field/recce'
+    | '/_portal/inventory/dashboard'
+    | '/_portal/inventory/give'
+    | '/_portal/inventory/notifications'
+    | '/_portal/inventory/purchases'
+    | '/_portal/petty/dashboard'
+    | '/_portal/petty/notifications'
     | '/_portal/prod-manager/assign'
     | '/_portal/prod-manager/completed'
     | '/_portal/prod-manager/dashboard'
@@ -2338,6 +2438,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalPendingTasksRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/petty-cash': {
+      id: '/_portal/petty-cash'
+      path: '/petty-cash'
+      fullPath: '/petty-cash'
+      preLoaderRoute: typeof PortalPettyCashRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/profile': {
       id: '/_portal/profile'
       path: '/profile'
@@ -2350,6 +2457,13 @@ declare module '@tanstack/react-router' {
       path: '/sheet'
       fullPath: '/sheet'
       preLoaderRoute: typeof PortalSheetRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/stock': {
+      id: '/_portal/stock'
+      path: '/stock'
+      fullPath: '/stock'
+      preLoaderRoute: typeof PortalStockRouteImport
       parentRoute: typeof PortalRoute
     }
     '/go/$': {
@@ -3213,6 +3327,48 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalFieldRecceRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/inventory/dashboard': {
+      id: '/_portal/inventory/dashboard'
+      path: '/inventory/dashboard'
+      fullPath: '/inventory/dashboard'
+      preLoaderRoute: typeof PortalInventoryDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/inventory/give': {
+      id: '/_portal/inventory/give'
+      path: '/inventory/give'
+      fullPath: '/inventory/give'
+      preLoaderRoute: typeof PortalInventoryGiveRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/inventory/notifications': {
+      id: '/_portal/inventory/notifications'
+      path: '/inventory/notifications'
+      fullPath: '/inventory/notifications'
+      preLoaderRoute: typeof PortalInventoryNotificationsRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/inventory/purchases': {
+      id: '/_portal/inventory/purchases'
+      path: '/inventory/purchases'
+      fullPath: '/inventory/purchases'
+      preLoaderRoute: typeof PortalInventoryPurchasesRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/petty/dashboard': {
+      id: '/_portal/petty/dashboard'
+      path: '/petty/dashboard'
+      fullPath: '/petty/dashboard'
+      preLoaderRoute: typeof PortalPettyDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/petty/notifications': {
+      id: '/_portal/petty/notifications'
+      path: '/petty/notifications'
+      fullPath: '/petty/notifications'
+      preLoaderRoute: typeof PortalPettyNotificationsRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/prod-manager/assign': {
       id: '/_portal/prod-manager/assign'
       path: '/prod-manager/assign'
@@ -3521,8 +3677,10 @@ interface PortalRouteChildren {
   PortalNotesRoute: typeof PortalNotesRoute
   PortalPayrollRoute: typeof PortalPayrollRoute
   PortalPendingTasksRoute: typeof PortalPendingTasksRoute
+  PortalPettyCashRoute: typeof PortalPettyCashRoute
   PortalProfileRoute: typeof PortalProfileRoute
   PortalSheetRoute: typeof PortalSheetRoute
+  PortalStockRoute: typeof PortalStockRoute
   PortalAccountantBillingRoute: typeof PortalAccountantBillingRoute
   PortalAccountantBillsRoute: typeof PortalAccountantBillsRoute
   PortalAccountantCompletedRoute: typeof PortalAccountantCompletedRoute
@@ -3645,6 +3803,12 @@ interface PortalRouteChildren {
   PortalFieldNotificationsRoute: typeof PortalFieldNotificationsRoute
   PortalFieldPaymentsRoute: typeof PortalFieldPaymentsRoute
   PortalFieldRecceRoute: typeof PortalFieldRecceRoute
+  PortalInventoryDashboardRoute: typeof PortalInventoryDashboardRoute
+  PortalInventoryGiveRoute: typeof PortalInventoryGiveRoute
+  PortalInventoryNotificationsRoute: typeof PortalInventoryNotificationsRoute
+  PortalInventoryPurchasesRoute: typeof PortalInventoryPurchasesRoute
+  PortalPettyDashboardRoute: typeof PortalPettyDashboardRoute
+  PortalPettyNotificationsRoute: typeof PortalPettyNotificationsRoute
   PortalProdManagerAssignRoute: typeof PortalProdManagerAssignRoute
   PortalProdManagerCompletedRoute: typeof PortalProdManagerCompletedRoute
   PortalProdManagerDashboardRoute: typeof PortalProdManagerDashboardRoute
@@ -3700,8 +3864,10 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalNotesRoute: PortalNotesRoute,
   PortalPayrollRoute: PortalPayrollRoute,
   PortalPendingTasksRoute: PortalPendingTasksRoute,
+  PortalPettyCashRoute: PortalPettyCashRoute,
   PortalProfileRoute: PortalProfileRoute,
   PortalSheetRoute: PortalSheetRoute,
+  PortalStockRoute: PortalStockRoute,
   PortalAccountantBillingRoute: PortalAccountantBillingRoute,
   PortalAccountantBillsRoute: PortalAccountantBillsRoute,
   PortalAccountantCompletedRoute: PortalAccountantCompletedRoute,
@@ -3824,6 +3990,12 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalFieldNotificationsRoute: PortalFieldNotificationsRoute,
   PortalFieldPaymentsRoute: PortalFieldPaymentsRoute,
   PortalFieldRecceRoute: PortalFieldRecceRoute,
+  PortalInventoryDashboardRoute: PortalInventoryDashboardRoute,
+  PortalInventoryGiveRoute: PortalInventoryGiveRoute,
+  PortalInventoryNotificationsRoute: PortalInventoryNotificationsRoute,
+  PortalInventoryPurchasesRoute: PortalInventoryPurchasesRoute,
+  PortalPettyDashboardRoute: PortalPettyDashboardRoute,
+  PortalPettyNotificationsRoute: PortalPettyNotificationsRoute,
   PortalProdManagerAssignRoute: PortalProdManagerAssignRoute,
   PortalProdManagerCompletedRoute: PortalProdManagerCompletedRoute,
   PortalProdManagerDashboardRoute: PortalProdManagerDashboardRoute,

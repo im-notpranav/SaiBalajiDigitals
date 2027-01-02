@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { lineMoney, perPieceNames } from "../utils/line-money";
 import { checkMasterNames } from "../utils/lookups";
+import { outwardProblem } from "../utils/outward";
 import { csmMayOpen } from "../utils/client-owner";
 import { bulkOrderSchema, createOrderSchema, transportAskSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -144,6 +145,8 @@ export const changeDraft = async (req: Request, res: Response) => {
     if (replace) {
       const { missing, spell } = await checkMasterNames(prisma, [{ kind: replace.kind, name: replace.to }]);
       if (missing.length) throw new HttpError(400, `"${replace.to}" is not in the Master Library. Pick one from the list.`);
+      const outward = replace.kind === "MEDIA" ? await outwardProblem(req.user!.role, [replace.to]) : null;
+      if (outward) throw new HttpError(400, outward);
       payload = withName(payload, replace.kind, replace.from, spell(replace.kind, replace.to));
     }
     const { count } = await prisma.uploadDraft.updateMany({

@@ -124,7 +124,22 @@ export interface LowRateOrder {
     card: number | null;
   }[];
 }
-export const fetchLowRates = () => apiFetch<{ orders: LowRateOrder[] }>(`${BASE}/low-rates`);
+/** A low rate already decided, and by whom (owner, 2027-01-02). */
+export interface DecidedLowRate {
+  id: number;
+  order: { id: number; order_no: string; client_name: string };
+  store: string;
+  s_no: number;
+  media: string;
+  /** What the CSM typed. */
+  asked: number | null;
+  rate: number;
+  /** False when it was changed or rejected. */
+  approved: boolean;
+  decided_at: string | null;
+  decided_by: { id: number; name: string } | null;
+}
+export const fetchLowRates = () => apiFetch<{ orders: LowRateOrder[]; decided: DecidedLowRate[] }>(`${BASE}/low-rates`);
 export const decideLowRates = (orderId: number, data: { rates: { id: number; rate: number }[]; note?: string | null }) =>
   apiFetch<{ approved: number; changed: number }>(`${BASE}/low-rates/${orderId}/approve`, { method: "POST", data });
 /** Every waiting line takes the allowed rate, for good or until the CSM corrects it and asks again. */

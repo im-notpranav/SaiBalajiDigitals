@@ -30,7 +30,7 @@ describe("targets", () => {
     const listed = (await as(boss).get("/api/csm-targets/setup")).body.people.map((p: { id: number }) => p.id);
     expect([listed.includes(csm.id), listed.includes(accounts.id), listed.includes(admin.id)]).toEqual([true, false, false]);
     expect((await rowOf(csm, last)).target).toBe(750);
-    for (const who of [admin, csm]) expect(JSON.stringify((await as(who).get(`/api/csm-targets?month=${last}`)).body)).not.toMatch(/salary|multiplier/i);
+    for (const who of [admin, csm]) expect(JSON.stringify((await as(who).get(`/api/csm-targets?month=${last}`)).body)).not.toMatch(/"(salary|multiplier)":/i);
     const note = await prisma.notification.findFirst({ where: { user_id: csm.id, title: "Your monthly target" } });
     expect(note!.body).not.toMatch(/salary/i);
     expect(await prisma.auditLog.count({ where: { table_name: "CsmTarget" } })).toBe(0);

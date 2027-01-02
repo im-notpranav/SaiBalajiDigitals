@@ -95,18 +95,26 @@ export interface StaffDay {
   /** 1 full, 0.5 half, 0 no duty, null while the day is not over. */
   days: number | null;
   minutes: number;
+  /** Shown also on a half day, which is not one of the month's. For field staff only to know: their hours decide. */
   late: boolean;
   early: boolean;
-  /** Why the day counts less than a full one. */
-  cut: "SHORT" | "LEFT_EARLY" | "ONE_PUNCH" | "LATES" | null;
+  /** Permission from the Admin for it: one that is given is not counted. */
+  late_permit: "ASKED" | "GIVEN" | null;
+  early_permit: "ASKED" | "GIVEN" | null;
+  /** Which one of the month's late or early days it is, when it is counted. */
+  late_no: number | null;
+  /** Why the day counts less than a full one. NO_IN: the first punch was the one on the way out. */
+  cut: "SHORT" | "LEFT_EARLY" | "ONE_PUNCH" | "NO_IN" | "LATES" | null;
   source: "MACHINE" | "PHONE" | "BOTH" | "REQUEST" | null;
   /** The Admin approved other times for it, or that it counts as a full day (2027-01-01). */
   corrected: "TIMES" | "FULL_DAY" | null;
+  /** Who approved that. */
+  corrected_by: string | null;
   /** A correction or leave for it waits for the Admin. */
   asked: boolean;
   /** On the staff that day: joined, and not left. */
   employed: boolean;
-  /** After 6:30 pm and before 10 pm, for office staff and CSMs: only shown, never paid. */
+  /** After the day's end and before 10 pm, for office staff and CSMs: only shown, never paid. */
   extra_minutes: number;
   /** Approved overtime only. */
   overtime: DayOvertime[];
@@ -158,12 +166,65 @@ export const downloadMonthAttendance = (month: string, who?: Pick<StaffPerson, "
 export type DayStatus = "PRESENT" | "HALF_DAY" | "ABSENT" | "ON_LEAVE" | "DAY_OFF" | "OVERTIME";
 export interface DailyRow extends StaffPerson, Omit<StaffDay, "status"> {
   emp_code: string | null;
+  group: AttendanceGroup;
   status: DayStatus;
+  blocks: DayBlock[];
+}
+/** The groups of the page and its report (owner, 2027-01-02), as in the API's utils/attendance-groups.ts. */
+export const ATTENDANCE_GROUPS = {
+  CSM: "CSM",
+  PASTER: "Pasters",
+  HELPER: "Helpers",
+  DRIVER: "Drivers",
+  PRODUCTION: "Operators and Production",
+  ACCOUNTS: "Accounts",
+  OFFICE: "Other Office Staff",
+  NO_LOGIN: "People Without A Login",
+} as const;
+export type AttendanceGroup = keyof typeof ATTENDANCE_GROUPS;
+/** The blocks of the day's report. Someone may be in more than one. */
+export const DAY_BLOCKS = { PRESENT: "Present", ABSENT: "Absent", LATE: "Late", NO_IN: "Login Missing", NO_OUT: "Logout Missing" } as const;
+export type DayBlock = keyof typeof DAY_BLOCKS;
+export interface DailyReport {
+  day: string;
+  today: string;
+  day_off: string | null;
+  rows: DailyRow[];
+  /** Without a logout: that day's, and for today those of the working day before. */
+  no_out: { day: string; rows: DailyRow[] };
+  /** When the day's report first went to WhatsApp. */
+  shared: { at: string; by: string | null } | null;
+  /** The WhatsApp group of the signed-in person. */
+  whatsapp: { link: string | null; name: string | null };
 }
 
 /** Everyone on one day, in employee code order. */
 export const fetchDailyAttendance = (date: string) =>
-  apiFetch<{ day: string; today: string; day_off: string | null; rows: DailyRow[] }>("/attendance/daily", { params: { date } });
+  apiFetch<DailyReport>("/attendance/daily", { params: { date } });
+
+/** The five blocks in Excel, of one group or everyone. */
+export const downloadDayBlocks = (date: string, group?: AttendanceGroup) => apiDownload("/attendance/daily/blocks/excel", { params: { date, group } });
+/** The day's report went to WhatsApp, so Cost Control is not reminded of it any more. */
+export const markDayShared = (day: string) => apiFetch<{ ok: true }>("/attendance/daily/shared", { method: "POST", data: { day } });
+
+/** The office timing by role, and of people with their own (owner, 2027-01-02). */
+export interface ShiftTimes { in: string; out: string }
+export type TimingKind = "CSM" | "ACCOUNTS" | "OFFICE" | "FIELD";
+export type RoleTiming = Record<TimingKind, ShiftTimes> & { from: string };
+export interface AttendanceTiming {
+  today: string;
+  /** The first day that this timing could begin on. */
+  first: string;
+  now: RoleTiming;
+  /** Changes saved for later days. */
+  coming: RoleTiming[];
+  /** With a timing of their own now, and the day it counts from, or with a change of it to come. */
+  people: { id: number; name: string; role: string; now: ShiftTimes | null; since: string | null; coming: { from: string; timing: ShiftTimes | null }[] }[];
+}
+export const fetchTiming = () => apiFetch<AttendanceTiming>("/attendance/timing");
+export const saveTiming = (data: RoleTiming) => apiFetch<AttendanceTiming>("/attendance/timing", { method: "PUT", data });
+/** `timing` null: the one of their role again, from that day on. */
+export const savePersonTiming = (id: number, timing: ShiftTimes | null, from: string) => apiFetch<AttendanceTiming>(`/attendance/timing/people/${id}`, { method: "PUT", data: { timing, from } });
 
 /** The Absent Detail Excel file for the day. */
 export const downloadDailyAttendance = (date: string) => apiDownload("/attendance/daily/excel", { params: { date } });
@@ -174,7 +235,7 @@ export const downloadDayReport = (date: string) => apiDownload("/attendance/dail
 export const attendanceAddress = (lat: number, lng: number) =>
   apiFetch<{ address: string | null; area: string | null }>("/attendance/address", { params: { lat, lng } });
 
-/** Days without a time out that nobody asked about yet, and numbers on the machine that are nobody's. */
+/** Days without a time out or a time in that nobody asked about yet, and numbers on the machine that are nobody's. */
 export interface ToFix {
   today: string;
   days: (StaffPerson & { emp_code: string | null; day: StaffDay })[];

@@ -17,9 +17,7 @@ CREATE TYPE "StockUnit" AS ENUM ('PIECE', 'METER', 'SFT');
 CREATE TYPE "StockMoveKind" AS ENUM ('IN', 'OUT', 'RETURN', 'ADJUST');
 
 -- AlterTable
-ALTER TABLE "User" ADD COLUMN     "shift_in" TEXT,
-ADD COLUMN     "shift_out" TEXT,
-ADD COLUMN     "whatsapp_group_link" TEXT,
+ALTER TABLE "User" ADD COLUMN     "whatsapp_group_link" TEXT,
 ADD COLUMN     "whatsapp_group_name" TEXT;
 
 -- AlterTable
@@ -73,6 +71,19 @@ CREATE TABLE "CreditNoteFile" (
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "CreditNoteFile_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "PersonTiming" (
+    "id" SERIAL NOT NULL,
+    "user_id" INTEGER NOT NULL,
+    "from_day" DATE NOT NULL,
+    "shift_in" TEXT,
+    "shift_out" TEXT,
+    "set_by" INTEGER,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "PersonTiming_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -225,6 +236,8 @@ CREATE TABLE "PurchaseBill" (
     "paid_ref" TEXT,
     "paid_by_id" INTEGER,
     "paid_by_name" TEXT,
+    "petty_entry_id" INTEGER,
+    "payment_request_id" INTEGER,
     "gst2b_ok" BOOLEAN NOT NULL DEFAULT false,
     "remarks" TEXT,
     "created_by" INTEGER,
@@ -270,6 +283,9 @@ CREATE INDEX "CreditNoteLine_order_item_id_idx" ON "CreditNoteLine"("order_item_
 
 -- CreateIndex
 CREATE INDEX "CreditNoteFile_credit_note_id_idx" ON "CreditNoteFile"("credit_note_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PersonTiming_user_id_from_day_key" ON "PersonTiming"("user_id", "from_day");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "AttendanceShare_day_key" ON "AttendanceShare"("day");
@@ -326,6 +342,12 @@ CREATE INDEX "PurchaseBill_supplier_id_bill_no_idx" ON "PurchaseBill"("supplier_
 CREATE INDEX "PurchaseBill_order_id_idx" ON "PurchaseBill"("order_id");
 
 -- CreateIndex
+CREATE INDEX "PurchaseBill_petty_entry_id_idx" ON "PurchaseBill"("petty_entry_id");
+
+-- CreateIndex
+CREATE INDEX "PurchaseBill_payment_request_id_idx" ON "PurchaseBill"("payment_request_id");
+
+-- CreateIndex
 CREATE INDEX "PurchaseLine_purchase_id_idx" ON "PurchaseLine"("purchase_id");
 
 -- CreateIndex
@@ -345,6 +367,12 @@ ALTER TABLE "CreditNoteFile" ADD CONSTRAINT "CreditNoteFile_credit_note_id_fkey"
 
 -- AddForeignKey
 ALTER TABLE "CreditNoteFile" ADD CONSTRAINT "CreditNoteFile_uploaded_by_fkey" FOREIGN KEY ("uploaded_by") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PersonTiming" ADD CONSTRAINT "PersonTiming_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PersonTiming" ADD CONSTRAINT "PersonTiming_set_by_fkey" FOREIGN KEY ("set_by") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "AttendanceShare" ADD CONSTRAINT "AttendanceShare_shared_by_fkey" FOREIGN KEY ("shared_by") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -428,6 +456,12 @@ ALTER TABLE "PurchaseBill" ADD CONSTRAINT "PurchaseBill_paid_by_id_fkey" FOREIGN
 ALTER TABLE "PurchaseBill" ADD CONSTRAINT "PurchaseBill_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "PurchaseBill" ADD CONSTRAINT "PurchaseBill_petty_entry_id_fkey" FOREIGN KEY ("petty_entry_id") REFERENCES "PettyEntry"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "PurchaseBill" ADD CONSTRAINT "PurchaseBill_payment_request_id_fkey" FOREIGN KEY ("payment_request_id") REFERENCES "PaymentRequest"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "PurchaseLine" ADD CONSTRAINT "PurchaseLine_purchase_id_fkey" FOREIGN KEY ("purchase_id") REFERENCES "PurchaseBill"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -444,9 +478,10 @@ ALTER TABLE "PettyMove" ADD CONSTRAINT "petty_move_amount" CHECK (amount > 0 OR 
 ALTER TABLE "PettyMove" ADD CONSTRAINT "petty_move_entry" CHECK ((kind = 'RECEIVED') = (entry_id IS NULL));
 ALTER TABLE "StockMove" ADD CONSTRAINT "stock_move_total" CHECK (kind = 'ADJUST' OR total > 0);
 ALTER TABLE "PurchaseBill" ADD CONSTRAINT "purchase_amount" CHECK (amount > 0);
-ALTER TABLE "User" ADD CONSTRAINT "user_shift" CHECK ((shift_in IS NULL) = (shift_out IS NULL));
+ALTER TABLE "PersonTiming" ADD CONSTRAINT "person_timing_shift" CHECK ((shift_in IS NULL) = (shift_out IS NULL));
 
 -- Who changed what, as for every other table with money or attendance.
+CREATE TRIGGER trg_person_timing_audit AFTER UPDATE OR DELETE ON "PersonTiming" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_credit_note_line_audit AFTER UPDATE OR DELETE ON "CreditNoteLine" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_petty_entry_audit AFTER UPDATE OR DELETE ON "PettyEntry" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_petty_move_audit AFTER UPDATE OR DELETE ON "PettyMove" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
@@ -472,6 +507,9 @@ $$ LANGUAGE plpgsql;
 
 -- A Branch Head (an Operations Head with a branch) is a Branch Manager from now on.
 UPDATE "User" SET role = 'BRANCH_MANAGER' WHERE role::text = 'OPERATIONS_HEAD' AND branch_id IS NOT NULL;
+-- So is branch staff who had it as a second role: as Operations Head they would now see every branch.
+UPDATE "User" SET extra_roles = array_replace(extra_roles, 'OPERATIONS_HEAD'::"Role", 'BRANCH_MANAGER'::"Role")
+WHERE branch_id IS NOT NULL AND 'OPERATIONS_HEAD'::"Role" = ANY (extra_roles);
 
 -- Outward: material given out from stock.
 UPDATE "Machine" SET is_outward = true WHERE lower(trim(name)) = 'outward';
@@ -536,9 +574,19 @@ INSERT INTO "StockItem" ("name", "unit", "cost_rate") VALUES
 ON CONFLICT ("name") DO NOTHING;
 
 -- The same names in the Master Library belong to the Outward machine, as the list says, so that CSMs
--- no longer see them. A line item made on several machines is left alone.
-UPDATE "Media" m SET default_machine_id = o.id
-FROM (SELECT id FROM "Machine" WHERE is_outward ORDER BY branch_id LIMIT 1) o
-WHERE lower(m.name) IN (SELECT lower(name) FROM "StockItem")
-  AND m.default_machine_id IS DISTINCT FROM o.id
-  AND NOT EXISTS (SELECT 1 FROM "MediaMachine" mm WHERE mm.media_id = m.id);
+-- no longer see them. A line item made on several machines is left alone. The machine each one had is
+-- kept in the audit log, as the Master Library has no trigger of its own.
+WITH o AS (SELECT id FROM "Machine" WHERE is_outward ORDER BY branch_id LIMIT 1),
+was AS (
+  SELECT m.id, m.name, m.default_machine_id, o.id AS outward_id
+  FROM "Media" m CROSS JOIN o
+  WHERE lower(m.name) IN (SELECT lower(name) FROM "StockItem")
+    AND m.default_machine_id IS DISTINCT FROM o.id
+    AND NOT EXISTS (SELECT 1 FROM "MediaMachine" mm WHERE mm.media_id = m.id)
+),
+kept AS (
+  INSERT INTO "AuditLog" (table_name, record_id, action, user_name, old_data, new_data)
+  SELECT 'Media', id, 'UPDATE', 'System', jsonb_build_object('name', name, 'default_machine_id', default_machine_id), jsonb_build_object('name', name, 'default_machine_id', outward_id)
+  FROM was
+)
+UPDATE "Media" m SET default_machine_id = was.outward_id FROM was WHERE m.id = was.id;

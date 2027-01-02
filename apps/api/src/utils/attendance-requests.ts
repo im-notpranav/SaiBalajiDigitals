@@ -2,7 +2,9 @@ import type { AttendanceRequest } from "@prisma/client";
 import { dayKey } from "./work-allocation";
 
 /** The words for a request about attendance (owner, 2027-01-01), the same in every list and alert. */
-export const ATTENDANCE_REQUEST_NAME = { TIMES: "Time correction", FULL_DAY: "Count as a full day", LEAVE: "Leave" } as const;
+export const ATTENDANCE_REQUEST_NAME = { TIMES: "Time correction", FULL_DAY: "Count as present", LEAVE: "Leave", LATE: "Late permission", EARLY: "Early permission" } as const;
+/** Permission to come late or to leave early (owner, 2027-01-02): it says nothing about the times of the day. */
+export const isPermission = (kind: AttendanceRequest["kind"]): kind is "LATE" | "EARLY" => kind === "LATE" || kind === "EARLY";
 
 const short = (d: Date) => d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 /** "9:30 am", India time. */

@@ -22,3 +22,6 @@ export function monthSpan(month: string) {
 /** From a web address: this month when it is missing or not a month. */
 export const askedMonth = (raw: unknown) =>
   monthSpan(typeof raw === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw) ? raw : attendanceMonth(todayIST()));
+
+/** 6 is "6th". */
+export const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;

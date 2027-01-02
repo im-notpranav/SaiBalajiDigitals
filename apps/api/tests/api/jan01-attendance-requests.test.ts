@@ -35,9 +35,10 @@ beforeAll(async () => {
   [csm, cNo] = await linked("CSM");
   listedNo = number();
   await prisma.bioPerson.create({ data: { number: listedNo, name: `Listed ${uniq("L")}`, designation: "Welder" } });
-  // One punch on the 4th, nothing on the 5th, late on the 6th to the 8th.
+  // One punch on the 4th, nothing on the 5th, late on the 6th to the 8th. The CSM is late all six days.
   await punches(dNo, "2027-01-04", "09:30");
-  for (const d of ["2027-01-06", "2027-01-07", "2027-01-08"]) for (const who of [dNo, cNo]) await punches(who, d, "10:00", "18:30");
+  for (const d of ["2027-01-06", "2027-01-07", "2027-01-08"]) await punches(dNo, d, "10:00", "18:30");
+  for (const d of ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09"]) await punches(cNo, d, "10:00", "18:30");
   await punches(listedNo, "2027-01-04", "18:30");
   await punches(listedNo, "2027-01-06", "09:30", "18:30");
 });
@@ -109,21 +110,20 @@ describe("right times", () => {
 });
 
 describe("a full day after all", () => {
-  it("excuses a CSM's third late, which still counts as one of the month's", async () => {
-    const day = "2027-01-08";
+  it("excuses a CSM's sixth late, which still counts as one of the month's", async () => {
+    const day = "2027-01-09";
     expect((await daysOf(`user_id=${csm.id}`))[day]).toMatchObject({ status: "ABSENT", cut: "LATES" });
     expect((await ask(csm, { kind: "FULL_DAY", day: "2027-01-06" })).status).toBe(409);
     const { body } = await ask(csm, { kind: "FULL_DAY", day });
     await decide(boss, body.request.id, "approve");
     expect((await daysOf(`user_id=${csm.id}`))[day]).toMatchObject({ status: "PRESENT", days: 1, cut: null, late: true, corrected: "FULL_DAY" });
     const people = (await as(boss).get("/api/csm-requests/attendance?month=2027-01")).body.people;
-    expect(people.find((p: any) => p.user_id === csm.id)).toMatchObject({ present: 3, lates: 3 });
+    expect(people.find((p: any) => p.user_id === csm.id)).toMatchObject({ present: 6, lates: 6 });
   });
 
   it("counts for a day without any punch", async () => {
-    const { body } = await ask(csm, { kind: "FULL_DAY", day: "2027-01-07" }).then(async () => ask(designer, { kind: "FULL_DAY", day: "2027-01-08" }));
-    await decide(boss, body.request.id, "approve");
-    expect((await daysOf(`user_id=${designer.id}`))["2027-01-08"]).toMatchObject({ status: "PRESENT", days: 1 });
+    // One of the free lates counts in full already.
+    expect((await ask(designer, { kind: "FULL_DAY", day: "2027-01-08" })).status).toBe(409);
     await punches(cNo, "2027-01-11", "09:30", "18:30");
     const absent = (await ask(designer, { kind: "FULL_DAY", day: "2027-01-11" })).body.request;
     await decide(boss, absent.id, "approve");

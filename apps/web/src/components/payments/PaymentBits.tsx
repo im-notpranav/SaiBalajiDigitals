@@ -179,9 +179,9 @@ export const draftFrom = (
   };
 };
 
-/** Where to pay a person: their number, else their saved QR, else a number to type. */
+/** Where to pay a person: their saved QR before their number (owner, 2027-01-02), else a number to type. */
 const payToDraft = (p: PayTo | null | undefined, qr: PayQr | null | undefined): Pick<RequestDraft, "upi_method" | "upi_mobile" | "qr_file"> => ({
-  upi_method: !p && qr ? "QR" : "MOBILE",
+  upi_method: qr ? "QR" : "MOBILE",
   upi_mobile: p?.upi_id ?? "",
   qr_file: null,
 });
@@ -622,7 +622,7 @@ export function NewPaymentRequestDialog({
                         <SelectLabel>{g.label}</SelectLabel>
                         {g.list.map((p) => (
                           <SelectItem key={p.id} value={String(p.id)} disabled={!!p.held} title={p.held ?? undefined}>
-                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.pay_to ? <span className="as-typed">{p.pay_to.upi_id}</span> : p.qr ? "QR saved" : "no number or QR saved")}
+                            {p.name} · {roleLabel(p.slot_role)} · {p.held ? "bills missing, cannot be paid yet" : (p.qr ? "QR saved" : p.pay_to ? <span className="as-typed">{p.pay_to.upi_id}</span> : "no number or QR saved")}
                           </SelectItem>
                         ))}
                       </SelectGroup>
@@ -637,7 +637,7 @@ export function NewPaymentRequestDialog({
                 {order?.people.length === 0 && !general && !person && <p className="text-xs text-muted-foreground">Nobody is assigned to this order yet. Pick from all field staff.</p>}
                 {picked && (
                   <p className={cn("text-xs", picked.pay_to || picked.qr ? "text-muted-foreground" : "text-orange-600 dark:text-orange-400")} role="status">
-                    {picked.pay_to ? `${picked.name}'s number is filled in below.` : picked.qr ? `${picked.name}'s saved QR is used below.` : `No number or QR is saved for ${picked.name}. Enter the number below.`}
+                    {picked.qr ? `${picked.name}'s saved QR is used below.` : picked.pay_to ? `${picked.name}'s number is filled in below.` : `No number or QR is saved for ${picked.name}. Enter the number below.`}
                   </p>
                 )}
                 {person === OTHER && (

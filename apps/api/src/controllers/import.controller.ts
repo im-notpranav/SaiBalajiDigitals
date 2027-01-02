@@ -12,6 +12,7 @@ import { lowRateCheck, lowRateReasonBody } from "../utils/low-rate";
 import { tellLowRates } from "../services/low-rate";
 import { blockedClients } from "../utils/upload-problems";
 import { bulkOrdersSchema } from "../utils/validators";
+import { hidesOutward, outwardNames, outwardProblem } from "../utils/outward";
 import { notifyNewMachineWork } from "../services/machine-notices";
 import { settleOthers } from "./orders.controller";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
@@ -36,7 +37,10 @@ export const orderTemplate = async (req: Request, res: Response) => {
       user.role === "CSM"
         ? (await prisma.client.findMany({ where: { ...clientsShownTo(user.id), is_cash: false }, select: { name: true }, orderBy: { name: "asc" } })).map((c) => c.name)
         : [...masters.CLIENT.values()].filter((name) => !isSharedCash(name));
-    const lists = { clients, locations: [...masters.LOCATION.values()], media: [...masters.MEDIA.values()], per_piece: [...masters.MEDIA.values()].filter(await perPieceNames()) };
+    // A CSM's sheet offers no outward line item (owner, 2027-01-02).
+    const isOutward = hidesOutward(user.role) ? await outwardNames() : () => false;
+    const media = [...masters.MEDIA.values()].filter((name) => !isOutward(name));
+    const lists = { clients, locations: [...masters.LOCATION.values()], media, per_piece: media.filter(await perPieceNames()) };
     res.setHeader("Content-Disposition", "attachment; filename=Bulk_Order_Request.xlsx");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     return res.send(buildOrderTemplate(lists));
@@ -66,7 +70,7 @@ export const previewBulkOrders = async (req: Request, res: Response) => {
     }
     const masters = await loadAllMasterNames(prisma);
     const isFar = await outOfBaseCity(prisma, [...masters.LOCATION.values()], req.user!.branch_id);
-    const parsed = parseOrderTemplate(buf, masters, req.user!.role !== "ADMIN", await perPieceNames(), { isFar, name: await transportName() });
+    const parsed = parseOrderTemplate(buf, masters, req.user!.role !== "ADMIN", await perPieceNames(), { isFar, name: await transportName() }, hidesOutward(req.user!.role) ? await outwardNames() : undefined);
     const { errors, rejected, fileError } = parsed;
     if (fileError) return res.status(400).json({ message: fileError });
     const { blocked, blocksAll } = blockedClients(errors);
@@ -140,6 +144,8 @@ export const createBulkOrders = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, parsed.data.orders.flatMap(namesOfOrder));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     parsed.data.orders.forEach((o) => spellOrder(o, names.spell));
+    const outward = await outwardProblem(user.role, parsed.data.orders.flatMap((o) => o.stores.flatMap((s) => s.items.map((i) => i.media))));
+    if (outward) return res.status(400).json({ message: outward });
     const shared = parsed.data.orders.map((o) => sharedCashProblem(o.client_name)).find(Boolean);
     if (shared) return res.status(400).json({ message: shared });
 

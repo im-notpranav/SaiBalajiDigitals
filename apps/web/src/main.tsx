@@ -5,6 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { getRouter } from "./router";
 import { queryClient } from "./lib/query-client";
 import { lastHome } from "./lib/auth-store";
+import { watchVersion } from "./lib/new-version";
 import { registerServiceWorker } from "./lib/push";
 import { installTooltipCase } from "./lib/title-case";
 import "./styles.css";
@@ -59,6 +60,7 @@ setTimeout(() => {
 
 // The worker that shows push alerts (public/sw.js). It does not touch how pages load.
 registerServiceWorker();
+if (import.meta.env.PROD) watchVersion(router);
 installTooltipCase();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

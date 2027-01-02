@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { createMachine, fetchMachineSetup, machinesOfBranch, setMediaMachines, setOperatorMachines, updateMachine } from "@/api/machines";
 import { MachineMultiSelect } from "./MachineMultiSelect";
@@ -58,6 +59,14 @@ export function MachineSetupPage({
     onError: onErr,
   });
   const toggle = useMutation({ mutationFn: (v: { id: number; is_active: boolean }) => updateMachine(v.id, { is_active: v.is_active }), onSuccess: refresh, onError: onErr });
+  const outward = useMutation({
+    mutationFn: (v: { id: number; is_outward: boolean }) => updateMachine(v.id, { is_outward: v.is_outward }),
+    onSuccess: (_res, v) => {
+      toast.success(v.is_outward ? "Outward machine" : "No longer outward", { description: v.is_outward ? "CSMs no longer see its line items. The Inventory Executive gives them from stock." : "CSMs can order its line items again." });
+      return refresh();
+    },
+    onError: onErr,
+  });
   const mediaMachine = useMutation({
     mutationFn: (v: { id: number; machine_ids: number[] }) => setMediaMachines(v.id, v.machine_ids),
     onSuccess: (_res, v) => {
@@ -133,6 +142,12 @@ export function MachineSetupPage({
                     <div className="text-xs text-muted-foreground">
                       {ops} operator{ops === 1 ? "" : "s"} · {items} line item{items === 1 ? "" : "s"}
                     </div>
+                    {canEditMasters ? (
+                      <label className="flex min-h-9 items-center gap-2 text-xs">
+                        <Checkbox checked={!!m.is_outward} disabled={outward.isPending} onCheckedChange={(v) => outward.mutate({ id: m.id, is_outward: v === true })} aria-label={`${m.name} is outward`} />
+                        Outward: material given from stock, hidden from CSMs
+                      </label>
+                    ) : m.is_outward && <div className="text-xs">Outward: material given from stock</div>}
                   </div>
                   <label className="flex items-center gap-2 text-xs text-muted-foreground">
                     {m.is_active ? "In use" : "Off"}

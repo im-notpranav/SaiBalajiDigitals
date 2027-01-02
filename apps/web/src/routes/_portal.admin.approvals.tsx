@@ -79,7 +79,7 @@ const HELP: Record<Key, string> = {
   close_short: "Accounts asking to close an order below its value. Click one to open the order.",
   lump_sums: "Lump-sum orders CSMs asked for.",
   payments: "Payment requests waiting for your review.",
-  credit_notes: "Credit notes CSMs asked for. After you approve one, Accounts issues it with its number and date.",
+  credit_notes: "Credit notes CSMs and Accounts asked for. After you approve one, Accounts issues it with its number and date. One that already has both is issued as you approve it.",
   other: "Attendance corrections and leave, CSM leave with the CSM who covers it, site and client visits, and no-uniform days.",
   chat_groups: "Staff asking for a chat group. You see who is in it, not its messages.",
   client_payments: "Payments CSMs say their clients made. Accounts checks them; you can when they are away. They are not counted as waiting for you.",

@@ -140,6 +140,8 @@ export interface PaymentRequest {
   bank?: { id: number; short_name: string } | null;
   /** Who approved it for payment. */
   approved_by: { id: number; name: string } | null;
+  /** The Admin who gave the first approval (owner, 2027-01-02). */
+  admin_approved_by?: { id: number; name: string } | null;
   expense: {
     amount: number | null;
     note: string | null;
@@ -432,6 +434,10 @@ export const paymentAction = (
     method: "POST",
     data,
   });
+
+/** Cost Control's approval and the payment in one go: both are saved, or neither (owner, 2027-01-02). */
+export const approveAndPay = (id: number, data: Record<string, unknown>) =>
+  apiFetch<{ request: PaymentRequest }>(`/payment-requests/${id}/approve-and-pay`, { method: "POST", data });
 
 const EXPENSE_PATHS = { send: "expense", accept: "expense/accept", return: "expense/return" } as const;
 

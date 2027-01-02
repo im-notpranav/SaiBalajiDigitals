@@ -33,6 +33,8 @@ import { decideClientAccess } from "./client-access.controller";
 import { approveCloseRequest, rejectCloseRequest } from "./billing.controller";
 import { approveLumpSum, rejectLumpSum } from "./lump-sum.controller";
 import { approveCreditNote, rejectCreditNote } from "./credit-notes.controller";
+import { inr } from "./accounts.controller";
+import { sendNoteFile } from "./credit-note-files.controller";
 import { approveDay, approveLeave, rejectDay, rejectLeave, uniformsTaken } from "./csm-requests.controller";
 import { CSM_LEAVE_WAITING } from "../utils/csm-requests";
 import { leaveDates } from "../services/csm-leave";
@@ -121,7 +123,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
     has("LUMP_SUM") ? prisma.lumpSumRequest.findMany({ where: { status: "Requested" }, include: { requester: person, csm: person }, take: 300 }) : none,
     has("RATE_CARD") ? waitingLowRates() : none,
     has("CREDIT_NOTE")
-      ? prisma.creditNote.findMany({ where: { status: "REQUESTED" }, include: { invoice: { select: { invoice_no: true, order: orderSel } }, asker: person }, take: 300 })
+      ? prisma.creditNote.findMany({ where: { status: "REQUESTED" }, include: { invoice: { select: { invoice_no: true, order: orderSel } }, asker: person, lines: { select: { media: true, amount: true }, orderBy: { id: "asc" } }, files: { select: { id: true, file_name: true, mime: true }, orderBy: { id: "asc" } } }, take: 300 })
       : none,
     has("CSM_VISIT", "NO_UNIFORM") ? prisma.csmDayRequest.findMany({ where: { status: "PENDING" }, include: { user: person }, take: 300 }) : none,
     has("CSM_LEAVE") ? prisma.csmLeave.findMany({ where: CSM_LEAVE_WAITING, include: { user: person, cover: person }, take: 300 }) : none,
@@ -201,7 +203,7 @@ async function waitingRows(user: AuthUser, kinds: ApprovalKind[]): Promise<Row[]
       row({ source: "lump_sum", id: l.id, kind: "LUMP_SUM", title: l.client_name, order: null, client: l.client_name, requester: l.requester, parties: [l.csm_user_id], created_at: l.created_at, summary: `${l.store_name}, ${l.location}. For ${l.csm.name}.`, reason: l.description, amount: Number(l.amount), data: null }),
     ),
     ...credits.map((c) =>
-      row({ source: "credit_note", id: c.id, kind: "CREDIT_NOTE", title: c.invoice.order.order_no, order: c.invoice.order, client: c.invoice.order.client_name, requester: c.asker, created_at: c.created_at, summary: `Bill ${c.invoice.invoice_no}. ${c.kind === "REBILL" ? "The work is billed again." : "The bill is lowered for good."} Before tax.`, reason: c.reason, amount: Number(c.amount), data: null }),
+      row({ source: "credit_note", id: c.id, kind: "CREDIT_NOTE", title: c.invoice.order.order_no, order: c.invoice.order, client: c.invoice.order.client_name, requester: c.asker, created_at: c.created_at, summary: `Bill ${c.invoice.invoice_no}. ${c.kind === "REBILL" ? "The work is billed again." : "The bill is lowered for good."} Before tax.${c.lines.length ? ` For ${c.lines.map((l) => `${l.media} ${inr(Number(l.amount))}`).join(", ")}.` : " A lump sum."}${c.note_no && c.issued_on ? ` Approving it issues credit note ${c.note_no}, dated ${leaveDates({ from_date: c.issued_on, to_date: c.issued_on })}.` : ""}`, reason: c.reason, amount: Number(c.amount), data: { files: c.files.map((f) => ({ id: f.id, name: f.file_name, mime: f.mime, url: `/approvals/credit_note/${c.id}/files/${f.id}` })) } }),
     ),
     ...csmDays.map((r) => {
       const day = leaveDates({ from_date: r.day, to_date: r.day });
@@ -478,6 +480,20 @@ export const paymentFile = async (req: Request, res: Response, next: NextFunctio
   } catch (err) {
     if (res.headersSent) return next(err);
     return fail(res, err, "paymentFile");
+  }
+};
+
+/** GET /api/approvals/credit_note/:id/files/:fileId: a file on a credit note this person may approve. */
+export const creditNoteFile = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = req.user!;
+    const id = Number(req.params.id);
+    const r = Number.isInteger(id) ? await load("credit_note", id) : null;
+    if (!r || !r.waiting || r.parties.includes(user.id) || !(await kindsOf(user)).includes(r.kind)) throw new HttpError(404, "File not found");
+    return await sendNoteFile(req, res, id);
+  } catch (err) {
+    if (res.headersSent) return next(err);
+    return fail(res, err, "creditNoteFile");
   }
 };
 

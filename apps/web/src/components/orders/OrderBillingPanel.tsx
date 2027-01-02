@@ -8,6 +8,7 @@ import { AnswerDialog, answered, SendBackButton, type Answer } from "@/component
 import { sendBackOrderAsk } from "@/api/changeRequests";
 import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
 import { OrderCreditNotes } from "@/components/billing/CreditNotes";
+import { OfOrder } from "@/components/orders/OfOrder";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,7 +40,7 @@ export function OrderBillingPanel({ order, userRole }: { order: any; userRole?: 
   return (
     <>
       <OrderPaymentClaims orderId={order.id} orderNo={order.order_no} />
-      <OrderCreditNotes orderId={order.id} orderNo={order.order_no} />
+      <OrderCreditNotes orderId={order.id} />
       {/* Nothing is billed or owed on a cancelled order. */}
       {office && !order.cancelled_at && <BillingFiguresPanel order={order} userRole={userRole} />}
     </>
@@ -74,7 +75,7 @@ function BillingFiguresPanel({ order, userRole }: { order: any; userRole?: strin
     <section className="surface-panel p-3 sm:p-4" aria-labelledby={`billing-${order.id}`}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 id={`billing-${order.id}`} className="text-sm font-semibold">
-          Billing against the order value
+          Billing against the order value<OfOrder orderNo={order.order_no} client={order.client_name} person={order.cash_name} />
         </h2>
         <div className="flex flex-wrap gap-2">
           {canAsk && (

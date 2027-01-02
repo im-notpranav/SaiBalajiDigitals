@@ -6,16 +6,19 @@ import { computeTotals, itemAdjustment, orderAdjustmentValue, LOSS_REMARKS, ADJU
 import { currentStage } from "../utils/order-stage";
 import { NOT_CANCELLED, OPEN_STATUSES } from "../utils/order-status";
 import { storeLabelOf, storeLocationOf } from "../utils/order-derive";
+import { lineStories, NO_STORY } from "../utils/line-story";
 
 /** Pay is between the person, the Admin, Cost Control and the Accountant: the Operations Head does not see it. */
 const PAY_TABLES = ["SalaryRate", "SalaryAdvance", "LoanEntry", "PayAdjustment", "Payslip"];
+/** What an item of stock costs is the Admin's alone (owner, 2027-01-02), and these rows hold it. */
+const COST_TABLES = ["StockItem", "StockMove"];
 
 export const getAuditLog = async (req: Request, res: Response) => {
   try {
     const page = Math.max(1, Number(req.query.page ?? 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50)));
 
-    const where = req.user!.view_only ? { table_name: { notIn: PAY_TABLES } } : {};
+    const where = req.user!.view_only ? { table_name: { notIn: [...PAY_TABLES, ...COST_TABLES] } } : {};
     const [logs, total] = await Promise.all([
       prisma.auditLog.findMany({
         where,
@@ -143,6 +146,9 @@ export const getLossReport = async (req: Request, res: Response) => {
       }),
     ]);
 
+    // The line as first ordered, and who chose the reason (owner, 2027-01-02).
+    const stories = await lineStories(items.map((i) => i.id));
+
     const byCategory: Record<string, number> = {};
     const byEmployee: Record<string, { name: string; total: number }> = {};
 
@@ -194,7 +200,7 @@ export const getLossReport = async (req: Request, res: Response) => {
 
     return res.status(200).json(
       serializeDecimals({
-        items,
+        items: items.map((i) => ({ ...i, ...(stories.get(i.id) ?? NO_STORY) })),
         by_category: byCategory,
         by_employee: Object.values(byEmployee),
         total_loss: items.reduce((s: number, i: any) => s + Number(i.amount), 0),

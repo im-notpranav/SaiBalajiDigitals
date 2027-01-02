@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { toast } from "sonner";
-import { AlertTriangle, Camera, Check, Fuel, Gauge, ImageUp, Loader2, Trash2 } from "lucide-react";
+import { AlertTriangle, Camera, Check, Fuel, Gauge, ImageUp, Loader2, Trash2, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +23,8 @@ import { cn } from "@/lib/utils";
 const KEY = ["fuel"];
 const km = (n: number) => `${n.toLocaleString("en-IN")} km`;
 const todayIst = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+/** "Bill 1234 · Voucher 88", or nothing when neither was written. */
+const papers = (f: FuelFillRow) => [f.bill_no && `Bill ${f.bill_no}`, f.voucher_no && `Voucher ${f.voucher_no}`].filter(Boolean).join(" · ");
 const day = (iso: string) => format(new Date(`${iso}T00:00:00`), "dd MMM");
 
 function Mileage({ f }: { f: FuelFillRow }) {
@@ -72,10 +74,12 @@ async function readShot(file: File): Promise<Shot> {
   return { url, base64: url.slice(url.indexOf(",") + 1) };
 }
 
-/** One photo of the refill: a big button that opens the camera, a second to pick a saved photo, then the photo itself. */
-function PhotoButton({ label, shot, onShot, disabled }: { label: string; shot?: Shot; onShot: (s: Shot) => void; disabled: boolean }) {
-  const input = useRef<HTMLInputElement>(null);
-  const gallery = useRef<HTMLInputElement>(null);
+/**
+ * One photo of the refill. Taking it and uploading it are two buttons of the same size, side by side
+ * (owner, 2027-01-02): a photo already on the phone is as good as a new one. They stay under the
+ * photo, to replace it.
+ */
+function PhotoButtons({ label, shot, onShot, disabled }: { label: string; shot?: Shot; onShot: (s: Shot) => void; disabled: boolean }) {
   const [busy, setBusy] = useState(false);
   const take = async (file: File) => {
     setBusy(true);
@@ -88,60 +92,47 @@ function PhotoButton({ label, shot, onShot, disabled }: { label: string; shot?: 
     }
   };
   return (
+    <div role="group" aria-label={label} className="space-y-2">
+      {shot ? (
+        <img src={shot.url} alt={label} className="h-36 w-full rounded-xl border bg-muted/40 object-contain" />
+      ) : (
+        <p className="text-sm">{label}</p>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <PickPhoto icon={Camera} text="Take Photo" label={label} camera busy={busy} disabled={disabled} onFile={take} />
+        <PickPhoto icon={ImageUp} text="Upload Photo" label={label} busy={busy} disabled={disabled} onFile={take} />
+      </div>
+    </div>
+  );
+}
+
+/** One of the two buttons, with the hidden file box it opens: the camera, or the photos on the phone. */
+function PickPhoto({ icon: Icon, text, label, camera, busy, disabled, onFile }: { icon: LucideIcon; text: string; label: string; camera?: boolean; busy: boolean; disabled: boolean; onFile: (f: File) => Promise<void> }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
     <>
       <input
         ref={input}
         type="file"
         accept="image/*"
-        capture="environment"
+        capture={camera ? "environment" : undefined}
         className="hidden"
-        aria-label={label}
+        aria-label={`${text}: ${label}`}
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = "";
-          if (f) void take(f);
-        }}
-      />
-      <input
-        ref={gallery}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        aria-label={`${label} (upload from the phone)`}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (f) void take(f);
+          if (f) void onFile(f);
         }}
       />
       <button
         type="button"
         disabled={disabled || busy}
+        aria-label={`${text}: ${label}`}
         onClick={() => input.current?.click()}
-        className={cn(
-          "relative flex h-36 w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          !shot && "border-dashed border-orange-500/60 bg-orange-500/5 hover:bg-orange-500/10",
-        )}
+        className="flex min-h-14 items-center justify-center gap-2 rounded-xl border border-orange-500/60 bg-orange-500/5 px-2 text-sm font-semibold hover:bg-orange-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       >
-        {shot ? (
-          <>
-            <img src={shot.url} alt={label} className="h-full w-full bg-muted/40 object-contain" />
-            <span className="absolute bottom-2 right-2 rounded-full bg-card px-3 py-1 text-xs shadow">{busy ? "Opening…" : "Take again"}</span>
-          </>
-        ) : (
-          <>
-            {busy ? <Loader2 className="h-7 w-7 animate-spin text-orange-500" aria-hidden /> : <Camera className="h-7 w-7 text-orange-500" aria-hidden />}
-            {label}
-          </>
-        )}
-      </button>
-      <button
-        type="button"
-        disabled={disabled || busy}
-        onClick={() => gallery.current?.click()}
-        className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border text-sm font-medium hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-      >
-        <ImageUp className="h-4 w-4" aria-hidden /> Upload a photo from the phone
+        {busy ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-orange-500" aria-hidden /> : <Icon className="h-5 w-5 shrink-0 text-orange-500" aria-hidden />}
+        {text}
       </button>
     </>
   );
@@ -181,6 +172,7 @@ function FillPhotos({ f, onClose }: { f: FuelFillRow | null; onClose: () => void
               Mileage: <Mileage f={f} />
               {f.km !== null && <span className="text-muted-foreground"> over {km(f.km)}</span>}
             </p>
+            {papers(f) && <p className="break-words text-sm">{papers(f)}</p>}
             {f.photos.length === 0 ? (
               <p className="rounded-xl border p-6 text-center text-sm text-muted-foreground">No photos with this fill.</p>
             ) : (
@@ -211,6 +203,8 @@ function FillForm() {
   const [odo, setOdo] = useState("");
   const [litres, setLitres] = useState("");
   const [amount, setAmount] = useState("");
+  const [billNo, setBillNo] = useState("");
+  const [voucherNo, setVoucherNo] = useState("");
   const [full, setFull] = useState(true);
   const [shots, setShots] = useState<Partial<Record<FuelPhotoKind, Shot>>>({});
 
@@ -224,7 +218,7 @@ function FillForm() {
 
   const save = useMutation({
     mutationFn: () =>
-      addFuelFill({ vehicle_id: Number(vehicleId), filled_on: date, odometer_km: Number(odo), litres: Number(litres), amount: Number(amount), full_tank: full, substitution_reason: substitute ? reason.trim() : undefined, photos: Object.fromEntries(FUEL_PHOTOS.map((p) => [p.kind, shots[p.kind]!.base64])) as Record<FuelPhotoKind, string> }),
+      addFuelFill({ vehicle_id: Number(vehicleId), filled_on: date, odometer_km: Number(odo), litres: Number(litres), amount: Number(amount), full_tank: full, bill_no: billNo.trim() || undefined, voucher_no: voucherNo.trim() || undefined, substitution_reason: substitute ? reason.trim() : undefined, photos: Object.fromEntries(FUEL_PHOTOS.map((p) => [p.kind, shots[p.kind]!.base64])) as Record<FuelPhotoKind, string> }),
     onSuccess: (r) => {
       if (r.kmpl !== null && r.low) {
         toast.error(`${r.kmpl} km per litre: too low`, {
@@ -239,6 +233,8 @@ function FillForm() {
       setOdo("");
       setLitres("");
       setAmount("");
+      setBillNo("");
+      setVoucherNo("");
       setReason("");
       setFull(true);
       setShots({});
@@ -249,7 +245,7 @@ function FillForm() {
 
   const missing = FUEL_PHOTOS.filter((p) => !shots[p.kind]);
   const photo = (kind: FuelPhotoKind, label: string) => (
-    <PhotoButton label={label} shot={shots[kind]} disabled={save.isPending} onShot={(s) => setShots((old) => ({ ...old, [kind]: s }))} />
+    <PhotoButtons label={label} shot={shots[kind]} disabled={save.isPending} onShot={(s) => setShots((old) => ({ ...old, [kind]: s }))} />
   );
   const ready = !missing.length && (!substitute || !!reason.trim()) && vehicleId && date && Number(odo) > 0 && Number(litres) > 0 && Number(amount) > 0;
 
@@ -293,7 +289,7 @@ function FillForm() {
         </div>
       </div>
       <Step n={1} title="Vehicle meter" done={Number(odo) > 0 && !!shots.METER}>
-        {photo("METER", "Take a photo of the km meter")}
+        {photo("METER", "Photo of the km meter")}
         <div className="space-y-1.5">
           <Label htmlFor="fuel-odo">Meter reading now (km)</Label>
           <Input id="fuel-odo" inputMode="numeric" className="h-11" value={odo} onChange={(e) => setOdo(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 12760" />
@@ -301,10 +297,10 @@ function FillForm() {
         </div>
       </Step>
       <Step n={2} title="Pump at 0, before filling" done={!!shots.PUMP_ZERO}>
-        {photo("PUMP_ZERO", "Take a photo of the pump showing 0")}
+        {photo("PUMP_ZERO", "Photo of the pump showing 0")}
       </Step>
       <Step n={3} title="Pump after filling" done={!!shots.PUMP_FULL && Number(litres) > 0 && Number(amount) > 0}>
-        {photo("PUMP_FULL", "Take a photo of the pump with litres and amount")}
+        {photo("PUMP_FULL", "Photo of the pump with litres and amount")}
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="fuel-litres">Litres filled</Label>
@@ -324,7 +320,18 @@ function FillForm() {
         </label>
       </Step>
       <Step n={4} title="Bill paid by the company credit card" done={!!shots.BILL}>
-        {photo("BILL", "Take a photo of the bill")}
+        {photo("BILL", "Photo of the bill")}
+        {/* Not every pump prints them, so neither is asked for (owner, 2027-01-02). */}
+        <div className="grid grid-cols-2 items-end gap-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="fuel-bill">Bill number (optional)</Label>
+            <Input id="fuel-bill" className="as-typed h-11" maxLength={40} autoComplete="off" value={billNo} onChange={(e) => setBillNo(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="fuel-voucher">Voucher number (optional)</Label>
+            <Input id="fuel-voucher" className="as-typed h-11" maxLength={40} autoComplete="off" value={voucherNo} onChange={(e) => setVoucherNo(e.target.value)} />
+          </div>
+        </div>
       </Step>
       {missing.length > 0 && <p className="text-xs text-muted-foreground">Photos left: {missing.map((p) => p.label).join(", ")}</p>}
       <Button type="submit" className="h-12 w-full text-base" disabled={!ready || save.isPending}>
@@ -361,6 +368,7 @@ export function DriverFuel() {
                     {day(f.filled_on)} · {f.litres} l · {inr(f.amount)}
                     {!f.full_tank && " · part fill"}
                   </p>
+                  {papers(f) && <p className="break-words text-xs text-muted-foreground">{papers(f)}</p>}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Mileage f={f} />
@@ -411,6 +419,8 @@ export function OfficeFuel() {
       Date: { date: (f) => f.filled_on },
       Vehicle: (f) => f.vehicle.reg_no,
       Driver: (f) => f.driver?.name ?? "",
+      "Bill number": (f) => f.bill_no ?? "",
+      "Voucher number": (f) => f.voucher_no ?? "",
       Meter: { number: (f) => f.odometer_km },
       km: { number: (f) => f.km },
       Litres: { number: (f) => f.litres },
@@ -503,6 +513,8 @@ export function OfficeFuel() {
                   <TableHead>Date{fills.filter("Date")}</TableHead>
                   <TableHead>Vehicle{fills.filter("Vehicle")}</TableHead>
                   <TableHead>Driver{fills.filter("Driver")}</TableHead>
+                  <TableHead className="whitespace-nowrap">Bill number{fills.filter("Bill number")}</TableHead>
+                  <TableHead className="whitespace-nowrap">Voucher number{fills.filter("Voucher number")}</TableHead>
                   <TableHead className="whitespace-nowrap text-right">Meter{fills.filter("Meter")}</TableHead>
                   <TableHead className="whitespace-nowrap text-right">km{fills.filter("km")}</TableHead>
                   <TableHead className="whitespace-nowrap text-right">Litres{fills.filter("Litres")}</TableHead>
@@ -515,7 +527,7 @@ export function OfficeFuel() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {fills.rows.length === 0 && <NoMatch cols={9} />}
+                {fills.rows.length === 0 && <NoMatch cols={11} />}
                 {fills.rows.map((f) => (
                   <TableRow key={f.id} {...rowOpen(() => setOpen(f))} data-focus={f.id} className={cn(ROW_CLASS, f.low && "bg-destructive/5")}>
                     <TableCell className="whitespace-nowrap">
@@ -524,6 +536,8 @@ export function OfficeFuel() {
                     </TableCell>
                     <TableCell>{f.vehicle.reg_no}{f.substitution_reason && <p className="text-xs">Substitution: {f.substitution_reason}</p>}</TableCell>
                     <TableCell>{f.driver?.name ?? "—"}</TableCell>
+                    <TableCell className="as-typed">{f.bill_no ?? "—"}</TableCell>
+                    <TableCell className="as-typed">{f.voucher_no ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{f.odometer_km.toLocaleString("en-IN")}</TableCell>
                     <TableCell className="text-right tabular-nums">{f.km?.toLocaleString("en-IN") ?? "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">

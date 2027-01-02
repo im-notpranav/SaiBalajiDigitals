@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
@@ -24,9 +24,10 @@ import {
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-store";
+import { addOutgoing, markOutgoing, useOutgoing, type Outgoing } from "@/lib/chat-unsent";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
-import { Conversation, startReply, type Outgoing } from "./Conversation";
+import { Conversation, startReply } from "./Conversation";
 import { NewGroupDialog, NewMessageDialog } from "./GroupDialogs";
 import { matchesPerson, peopleQuery } from "./PeoplePicker";
 import { ChatAvatar, ClientTag, newKey, shortWhen, whoIs } from "./parts";
@@ -54,6 +55,9 @@ function useKeyboardHeight(on: boolean) {
     };
   }, [on]);
 }
+
+/** Messages go out one by one, also those of a chat page that was left meanwhile. */
+let queue: Promise<unknown> = Promise.resolve();
 
 /** Staff chat (owner, 2026-12-27). Side by side on a wide screen; the list, then the chat, on a phone. */
 export function ChatPage({
@@ -131,13 +135,11 @@ export function ChatPage({
   };
 
   // Sent one after the other, so quick messages keep their order.
-  const [outgoing, setOutgoing] = useState<Outgoing[]>([]);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const outgoing = useOutgoing();
   const post = (o: Outgoing) => {
-    const mark = (state: Outgoing["state"]) =>
-      setOutgoing((list) => list.map((x) => (x.key === o.key ? { ...x, state } : x)));
+    const mark = (state: Outgoing["state"]) => markOutgoing([o.key], state);
     mark("sending");
-    queue.current = queue.current.then(async () => {
+    queue = queue.then(async () => {
       try {
         if (o.voice) await sendChatVoice(o.room, o.voice.blob, o.voice.seconds, o.key, o.reply?.id);
         else
@@ -163,11 +165,7 @@ export function ChatPage({
       at: new Date().toISOString(),
       state: "sending",
     };
-    // Those that arrived are dropped here, or a long day's messages would pile up.
-    setOutgoing((list) => [
-      ...list.filter((x) => x.state !== "sent" || Date.now() - Date.parse(x.at) < 60_000),
-      o,
-    ]);
+    addOutgoing(o);
     post(o);
   };
 

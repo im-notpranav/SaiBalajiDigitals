@@ -15,6 +15,9 @@ export type UserRow = AppUser & {
   /** More roles the person holds besides the main one (D16). */
   extra_roles?: string[];
   can_manage_client_logins?: boolean;
+  /** Their own office timing today, "HH:MM"; without it the one of their role (owner, 2027-01-02). */
+  shift_in?: string | null;
+  shift_out?: string | null;
 };
 
 /** Every account except permanently deleted ones. */
@@ -40,6 +43,10 @@ export async function createUser(data: {
   csm_code?: string | null;
   /** Left out, a branch role starts in the default branch. */
   branch_id?: number | null;
+  shift_in?: string | null;
+  shift_out?: string | null;
+  /** The day their own timing counts from; today when left out. */
+  shift_from?: string;
 }) {
   const res = await apiFetch<AuthUser>("/users", {
     method: "POST",
@@ -114,6 +121,11 @@ export async function updateUser(
     emp_code?: string | null;
     /** Left out keeps their branch; a head office role never has one. */
     branch_id?: number | null;
+    /** Their own office timing; null clears it, left out keeps it. */
+    shift_in?: string | null;
+    shift_out?: string | null;
+    /** The day the change counts from; today when left out. */
+    shift_from?: string;
   },
 ) {
   const res = await apiFetch<AuthUser>(`/users/${id}`, {

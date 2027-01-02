@@ -2,14 +2,14 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { serializeDecimals } from "../utils/serialize";
 import { returnFailed, sendsBack } from "../services/approval-returns";
-import { settleLowRates, waitingLowRates } from "../services/low-rate";
+import { decidedLowRates, settleLowRates, waitingLowRates } from "../services/low-rate";
 
 /** Orders with a rate below the standard, waiting for approval (owner, 2026-12-28). */
 
 /** GET /api/rate-cards/low-rates */
 export const listLowRates = async (_req: Request, res: Response) => {
   try {
-    return res.json(serializeDecimals({ orders: await waitingLowRates() }));
+    return res.json(serializeDecimals({ orders: await waitingLowRates(), decided: await decidedLowRates() }));
   } catch (err) {
     console.error("listLowRates", err);
     return res.status(500).json({ message: "Internal server error" });

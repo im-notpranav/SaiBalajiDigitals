@@ -3,6 +3,8 @@ import { Check, Pencil, Reply, SendHorizontal, Smile, Users, X } from "lucide-re
 import type { ChatMessage, ChatPerson, ChatQuote } from "@/api/chat";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { draftOf, keepDraft } from "@/lib/chat-unsent";
+import { useHoldPage } from "@/lib/keep-page";
 import { cn } from "@/lib/utils";
 import { ChatAvatar, whoIs } from "./parts";
 import { canRecord, MicButton, RecordingBar, useVoiceRecorder, type VoiceClip } from "./Voice";
@@ -11,8 +13,6 @@ const EMOJIS =
   "👍 👌 🙏 👏 💪 🤝 ✅ ❌ 😀 😄 😂 😊 😍 😎 🤔 😅 😢 😡 😴 🥳 ❤️ 🔥 ⭐ 🎉 💯 ⚠️ ⏰ 📍 📞 📷 📦 🖨️ 🎨 🧾 💰 🚚 🚗 ⛽ 🛠️ 🏪 ☀️ 🌧️ ☕ 🍽️ 🏠 🏁 👀 🙌".split(
     " ",
   );
-/** What was typed and not sent, by chat, until the page is loaded again. */
-const drafts = new Map<number, string>();
 
 /** The "@ra" being typed right before the cursor. */
 const TAG = /(?:^|[\s(])@([^\s@]*(?: [^\s@]+){0,3})$/;
@@ -47,7 +47,9 @@ export function Composer({
   onEdit: (body: string, mentions: number[]) => void;
 }) {
   const recorder = useVoiceRecorder((voice) => onSend("Voice message", { voice }));
-  const [text, setText] = useState(() => drafts.get(id) ?? "");
+  const [text, setText] = useState(() => draftOf(id));
+  // A draft holds the page by itself, also from another page; a message being changed does here.
+  useHoldPage(!!editing && text !== editing.body);
   const [emojis, setEmojis] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
@@ -57,8 +59,7 @@ export function Composer({
   const change = (v: string) => {
     setText(v);
     if (editing) return;
-    if (v) drafts.set(id, v);
-    else drafts.delete(id);
+    keepDraft(id, v);
   };
   /** A frame later: the message menu lets go of the focus, and new words are in the box. */
   const toBox = () =>
@@ -72,7 +73,7 @@ export function Composer({
   const editId = editing?.id;
   useEffect(() => {
     picked.current.clear();
-    setText(editText ?? drafts.get(id) ?? "");
+    setText(editText ?? draftOf(id));
     if (editId) toBox();
     // Only when another message is edited, not when the one being edited gets a reaction.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,7 +164,7 @@ export function Composer({
       />
     );
   return (
-    <div className="relative shrink-0 border-t bg-card">
+    <div className="relative shrink-0 border-t bg-card" data-holds-page="">
       {choices.length > 0 && (
         <ul
           ref={list}

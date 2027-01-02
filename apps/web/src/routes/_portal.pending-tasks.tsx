@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { differenceInCalendarDays, format } from "date-fns";
 import { CheckCircle2, ChevronRight } from "lucide-react";
@@ -7,6 +7,7 @@ import { PageIndex, PageSwitch } from "@/components/common/PageIndex";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { taskIndex } from "@/components/pending-tasks/kinds";
+import { CloseRecceDialog } from "@/components/recce/CloseRecce";
 import { Button } from "@/components/ui/button";
 import { usePendingTasks, type PendingGroup, type PendingTask } from "@/api/pendingTasks";
 import { focusPage } from "@/hooks/useKeyboardNav";
@@ -150,14 +151,18 @@ function TaskList({ group: g, role }: { group: PendingGroup; role: UserRole }) {
   const linkTo = useLinkTo();
   const at = (t: PendingTask) => (t.since ? Date.parse(t.since) : Infinity);
   const tasks = [...g.tasks].sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+  // A recce no order will come from is closed from here (owner, 2027-01-02). The field team has a
+  // kind of the same name for recces still to send, so the role is asked too.
+  const closes = g.key === "recces" && role === "CSM";
+  const [closing, setClosing] = useState<PendingTask | null>(null);
   return (
     <>
       <ul className="divide-y overflow-hidden rounded-xl border bg-card" aria-label={g.label}>
         {tasks.map((t) => (
-          <li key={t.id}>
+          <li key={t.id} className={cn(closes && "flex items-center")}>
             <Link
               {...linkTo(hrefOf(role, g, t))}
-              className="flex min-h-14 items-center gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-sm transition-colors hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -178,9 +183,27 @@ function TaskList({ group: g, role }: { group: PendingGroup; role: UserRole }) {
               {t.since && <Waited since={t.since} />}
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             </Link>
+            {closes && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mr-3 shrink-0"
+                aria-label={`Close ${t.title} without an order`}
+                onClick={() => setClosing(t)}
+              >
+                Close
+              </Button>
+            )}
           </li>
         ))}
       </ul>
+      {closing && (
+        <CloseRecceDialog
+          id={Number(closing.id.replace("recce", ""))}
+          name={[closing.title, closing.detail].filter(Boolean).join(", ")}
+          onClose={() => setClosing(null)}
+        />
+      )}
       {g.count > tasks.length && (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <span>The {tasks.length} oldest are shown.</span>

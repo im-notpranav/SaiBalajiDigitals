@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useFy } from "@/lib/fy";
 import { Download, Loader2 } from "lucide-react";
@@ -129,6 +129,8 @@ interface ReportsPageProps {
   title: string;
   description: string;
   crumbs: { label: string; to?: string }[];
+  /** The page's own row of tabs, where it holds more than these reports. */
+  tabBar?: ReactNode;
   /** This page's own address, for a portal with many reports: it opens on the list of them. */
   home?: string;
   /** This portal's order page, so report rows open their order. */
@@ -147,7 +149,7 @@ export function ReportsPage(props: ReportsPageProps) {
   return <OpenReport key={search.tab ?? tabs[0]} {...props} />;
 }
 
-function OpenReport({ tabs, search, onSearch, title, description, crumbs, home, orderLink }: ReportsPageProps) {
+function OpenReport({ tabs, search, onSearch, title, description, crumbs, home, tabBar, orderLink }: ReportsPageProps) {
   // With no dates named, the financial year picked in the top bar (change list 2026-12-12 B).
   const picked = useFy();
   const fy = { from: picked.from, to: picked.lastDay };
@@ -207,7 +209,8 @@ function OpenReport({ tabs, search, onSearch, title, description, crumbs, home, 
         }
       />
 
-      {!home && tabs.length > 1 && (
+      {tabBar}
+      {!home && !tabBar && tabs.length > 1 && (
         <PageTabs label="Report" className="mb-4" tabs={tabs.map((key) => ({ key, label: TAB_INDEX[key].label }))} value={tab} onChange={(t) => set({ tab: t })} />
       )}
 

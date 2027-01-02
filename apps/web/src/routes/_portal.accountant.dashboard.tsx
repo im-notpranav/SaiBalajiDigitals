@@ -19,6 +19,8 @@ import { AdvancesPanel, AgeingPanel, WaitingCsmsPanel } from "@/components/dashb
 import { PageTabs, usePageTab } from "@/components/common/PageTabs";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { GiveJobButton } from "@/components/day-sheet/GiveJobButton";
+import { todayIst } from "@/components/day-sheet/days";
 import { KpiCard } from "@/components/kpi/KpiCard";
 import {
   fetchAccountantDashboard,
@@ -88,6 +90,7 @@ function AccountantDashboard() {
     <>
       <PageHeader
         title="Dashboard"
+        actions={<GiveJobButton day={todayIst()} />}
         help={
           <DashboardGuide>
             <p>

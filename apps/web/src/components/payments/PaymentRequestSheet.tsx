@@ -1,12 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardList, Loader2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, ClipboardList, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { ClientName } from "@/components/common/ClientName";
 import { BranchTag } from "@/components/orders/BranchTag";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiErrorMessage } from "@/api/allocation";
@@ -31,20 +30,20 @@ import { leftToPay } from "@/lib/payment-due";
 import { spacedMobile } from "@/lib/upi";
 import { cn } from "@/lib/utils";
 import { AttachmentsPanel } from "./AttachmentsPanel";
-import { BankSelect } from "./Banks";
 import { ExpensePanel } from "./ExpensePanel";
 import { MoneyMoves } from "./MoneyMoves";
 import { OrderPeek } from "./OrderPeek";
 import { ACTION_LABELS, PaymentActionDialog } from "./PaymentActionDialog";
 import { CopyButton, PaymentStatusBadge, SEND_BACK, UPI_METHOD_LABELS, payeeText } from "./PaymentBits";
-import { PayPanel } from "./PayPanel";
+import { PayPanel, PayTarget } from "./PayPanel";
 import { QrPicture, qrWhen } from "./PayQr";
 import { TimerChips } from "./PaymentTimers";
 
 /**
  * One payment request in a single box that needs no scrolling on a laptop (owner, 2027-01-01): plain
  * "label: value" lines, the decision always at the foot, and the files, expenses and history in tabs
- * inside the same box.
+ * inside the same box. Cost Control approve and pay it here in one step, with the QR beside the
+ * details, ready to scan (owner, 2027-01-02).
  */
 
 const EVENT_LABELS: Record<PaymentEvent["action"], string> = {
@@ -77,7 +76,9 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
   const [action, setAction] = useState<PaymentActionName | null>(null);
   const [peek, setPeek] = useState(false);
   const [tab, setTab] = useState<Tab>("details");
-  const [bank, setBank] = useState<number | null>(null);
+  /** Paid on the number though the person has a QR. The QR is the chosen way (owner, 2027-01-02). */
+  const [onNumber, setOnNumber] = useState(false);
+  const [more, setMore] = useState(false);
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ["payment-requests", "detail", requestId],
@@ -86,18 +87,23 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
   });
   const r = data?.request;
   const canPay = !!r?.actions.includes("MARK_PAID") && !r.blocked_actions?.MARK_PAID;
+  /** At Cost Control's review: it can be approved and paid in one step, or only approved. */
+  const approving = r?.status === "CCM_REVIEW" && r.actions.includes("APPROVE") && !r.blocked_actions?.APPROVE;
+  const paying = canPay || approving;
+  const savedQr = paying ? (r?.saved_qr ?? null) : null;
+  const qr = r?.qr ?? (onNumber ? null : savedQr);
+  /** Large enough to scan until it is paid; small after that, so nobody pays it again. */
+  const scan = paying || (!!qr && !r?.paid_at);
   // Paying has its own form, with its own buttons.
-  const actions = canPay ? [] : ACTION_ORDER.filter((a) => r?.actions.includes(a));
+  const actions = paying ? [] : ACTION_ORDER.filter((a) => r?.actions.includes(a));
   // Held-up actions show disabled with the reason beside them; the API refuses them too.
   const blocked = r?.blocked_actions ?? {};
   // Correcting opens all the same when only the bill is missing: it is added in there.
   const heldUp = (a: PaymentActionName) => !!blocked[a] && !(a === "RESUBMIT" && r?.attachment_counts.BILL === 0);
   const reasons = [...new Set(actions.map((a) => blocked[a]).filter(Boolean))] as string[];
-  /** Approving at Cost Control's stage is what sends the money out, so it names the bank. */
-  const picksBank = r?.status === "CCM_REVIEW" && actions.includes("APPROVE") && !r.fallback_reason_required;
 
   const approve = useMutation({
-    mutationFn: () => paymentAction(r!.id, "APPROVE", { bank_id: bank }),
+    mutationFn: () => paymentAction(r!.id, "APPROVE"),
     onSuccess: (res) => {
       toast.success(`Request on ${res.request.order.order_no}: ${PAYMENT_STATUS_LABELS[res.request.status]}`);
       // Straight on to paying it, when that is this person's to do (owner, 2026-12-23).
@@ -109,7 +115,8 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
     onError: (err) => toast.error("Not approved", { description: apiErrorMessage(err, "That did not work") }),
   });
   useEffect(() => {
-    setBank(null);
+    setOnNumber(false);
+    setMore(false);
     setPeek(false);
     setAction(null);
     setTab("details");
@@ -124,7 +131,7 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
 
   return (
     <Dialog open={requestId != null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-1rem)] max-w-4xl flex-col gap-0 p-0 sm:overflow-hidden sm:p-0">
+      <DialogContent className={cn("flex max-h-[calc(100dvh-1rem)] max-w-4xl flex-col gap-0 p-0 sm:overflow-hidden sm:p-0", scan && "max-w-5xl")}>
         {isLoading || !r || !data ? (
           <>
             <DialogTitle className="sr-only">Payment request</DialogTitle>
@@ -162,7 +169,18 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
               <Alerts request={r} events={data.events} />
               <div className="relative sm:min-h-64">
                 <TabsContent value="details" forceMount className="mt-0 max-sm:data-[state=inactive]:hidden sm:data-[state=inactive]:invisible">
-                  <Details request={r} bank={data.payee_bank} onPeek={() => setPeek(true)} />
+                  <div className={cn("grid gap-4", scan && "md:grid-cols-[minmax(0,1fr)_15rem]")}>
+                    {paying && (
+                      <Button type="button" variant="ghost" size="sm" className="order-2 justify-self-center md:hidden" aria-expanded={more} onClick={() => setMore((v) => !v)}>
+                        {more ? "Hide Details" : "More Details"} <ChevronDown className={cn("transition-transform", more && "rotate-180")} aria-hidden />
+                      </Button>
+                    )}
+                    {/* On a phone the one who pays sees whom, how much and the QR first; the rest opens below. */}
+                    <div className={cn("min-w-0", paying && "max-md:order-3", paying && !more && "max-md:hidden")}>
+                      <Details request={r} narrow={scan} bank={data.payee_bank} onPeek={() => setPeek(true)} />
+                    </div>
+                    {scan && <PayTarget request={r} qr={qr} onPick={savedQr && !r.qr && r.upi_id ? (on) => setOnNumber(on === "NUMBER") : undefined} />}
+                  </div>
                 </TabsContent>
                 <TabsContent value="files" className={OVER}>
                   <AttachmentsPanel request={r} attachments={data.attachments} />
@@ -188,12 +206,14 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
               </div>
             </div>
 
-            <div className={cn("grid gap-2 border-t bg-background px-4 py-3", !canPay && "max-sm:sticky max-sm:bottom-0")}>
-              {canPay ? (
+            <div className={cn("grid gap-2 border-t bg-background px-4 py-3", !paying && "max-sm:sticky max-sm:bottom-0")}>
+              {paying ? (
                 <PayPanel
-                  key={r.id}
+                  key={`${r.id}-${approving}`}
                   request={r}
-                  onPaid={onClose}
+                  qr={qr}
+                  approving={approving}
+                  onDone={onClose}
                   onReject={r.actions.includes("REJECT") ? () => setAction("REJECT") : undefined}
                   onReturn={r.actions.includes("RETURN") ? () => setAction("RETURN") : undefined}
                 />
@@ -203,14 +223,7 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
                     <p key={why} className="text-xs text-muted-foreground">{why}</p>
                   ))}
                   <div className="flex flex-wrap items-end justify-between gap-2">
-                    {picksBank ? (
-                      <div className="grid w-full gap-1 sm:w-72">
-                        <Label htmlFor="pr-bank" className="text-xs">Pay From</Label>
-                        <BankSelect id="pr-bank" value={bank} onChange={setBank} paying={r.amount} />
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">{nextStepFor(r)}</p>
-                    )}
+                    <p className="text-sm text-muted-foreground">{nextStepFor(r)}</p>
                     <div data-dialog-footer="" className="ml-auto flex flex-wrap justify-end gap-2">
                       {addsBill && tab !== "files" && <TabButton onClick={() => setTab("files")}>Add Bill</TabButton>}
                       {moneyWaits && tab !== "money" && <TabButton onClick={() => setTab("money")}>{r.expense.can_check ? "Check Expenses" : "Enter Expenses"}</TabButton>}
@@ -219,8 +232,8 @@ export function PaymentRequestSheet({ requestId, onClose }: { requestId: number 
                           key={a}
                           variant={a === "REJECT" ? "destructive" : a === actions[0] ? "default" : "outline"}
                           className={cn(a === "RETURN" && SEND_BACK)}
-                          disabled={heldUp(a) || approve.isPending || (a === "APPROVE" && picksBank && !bank)}
-                          title={blocked[a] ?? (a === "APPROVE" && picksBank && !bank ? "Choose the bank first" : undefined)}
+                          disabled={heldUp(a) || approve.isPending}
+                          title={blocked[a]}
                           onClick={() => act(a)}
                         >
                           {ACTION_LABELS[a]}
@@ -317,7 +330,8 @@ function billText(r: PaymentRequest): string {
   return r.bill_details_required ? "Needed after payment" : "Needed with the request";
 }
 
-function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: PaymentRequestDetail["payee_bank"]; onPeek: () => void }) {
+/** `narrow`: the QR stands beside it. */
+function Details({ request: r, narrow, bank, onPeek }: { request: PaymentRequest; narrow: boolean; bank: PaymentRequestDetail["payee_bank"]; onPeek: () => void }) {
   const role = useAuth().user?.role;
   const reviewer = role === "COST_CONTROL_MANAGER" || role === "ADMIN" || isOverseer(role);
   const person = r.payee ?? r.requester;
@@ -325,7 +339,7 @@ function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: 
   const left = leftToPay(r);
   const account = bank && [bank.bank_name, bank.account_name, bank.ifsc].filter(Boolean).join(" · ");
   return (
-    <div className="grid text-sm sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-x-6">
+    <div className={cn("grid text-sm", narrow ? "lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-x-6" : "sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-x-6")}>
       <dl>
         <Row label="Person">{person.name}{person.role && <span className="font-normal text-muted-foreground"> · {roleLabel(person.role)}</span>}</Row>
         <Row label="CSM">{r.order.creator_name ?? "—"}</Row>
@@ -347,7 +361,7 @@ function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: 
         <Row label="Purpose"><LongText text={expenseText(r)} /></Row>
         <Row label="Amount"><span className="text-2xl font-bold leading-7 tabular-nums">{formatRupees(r.amount)}</span></Row>
         <Row label="Phone Pay">
-          {r.qr ? (
+          {r.qr && !narrow ? (
             <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="h-16 w-16" />
           ) : (
             <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -373,7 +387,7 @@ function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: 
         )}
         <Row label="Remarks">{r.remarks ? <LongText text={r.remarks} /> : "—"}</Row>
       </dl>
-      <dl className="max-sm:mt-2 max-sm:border-t max-sm:pt-2 sm:border-l sm:pl-6">
+      <dl className={narrow ? "max-lg:mt-2 max-lg:border-t max-lg:pt-2 lg:border-l lg:pl-6" : "max-sm:mt-2 max-sm:border-t max-sm:pt-2 sm:border-l sm:pl-6"}>
         <Row label="Client"><ClientName name={r.order.client_name} /></Row>
         <Row label="Requested By">{r.requester.name}<span className="font-normal text-muted-foreground"> · {roleLabel(r.requester.role)}{r.requester.phone ? ` · ${r.requester.phone}` : ""}</span></Row>
         <Row label="Requested On">{formatWhen(r.created_at)}</Row>
@@ -390,6 +404,8 @@ function Details({ request: r, bank, onPeek }: { request: PaymentRequest; bank: 
         )}
         <Row label="Bill"><span className={cn(r.bill_missing && "text-orange-700 dark:text-orange-400")}>{billText(r)}</span></Row>
         {r.bank && <Row label="Paid From">{r.bank.short_name}</Row>}
+        {/* The first approval, which is not always by who pays (owner, 2027-01-02). */}
+        {(r.admin_approved_by ?? r.approved_by) && <Row label="Approved By">{(r.admin_approved_by ?? r.approved_by)!.name}</Row>}
         {r.paid_at && <Row label="Paid By">{r.payer?.name ?? "—"}<span className="font-normal text-muted-foreground"> · {formatWhen(r.paid_at)}{r.payment_reference ? <> · ref <span className="as-typed">{r.payment_reference}</span></> : ""}</span></Row>}
       </dl>
     </div>

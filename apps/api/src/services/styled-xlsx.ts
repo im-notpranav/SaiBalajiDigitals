@@ -1,3 +1,4 @@
+import { isCentred } from "../utils/centred";
 import { titleCase } from "../utils/title-case";
 import JSZip from "jszip";
 
@@ -58,6 +59,8 @@ const xf = (font: number, fill: number, border: number, align: string, numFmt = 
 /** The registers' cells, placed after the ones above. */
 const R = TIME + 1 + FILL_KEYS.length;
 const R_TITLE = R, R_NOTE = R + 1, R_HEAD = R + 2, R_LEFT = R + 3, R_CENTRE = R + 4, R_INR = R + 5, R_DAY = R + 6, R_NUM = R + 7, T_LEFT = R + 8, T_INR = R + 9, T_NUM = R + 10, R_LOSS = R + 11, T_LOSS = R + 12;
+/** Centred and bold, for the columns of utils/centred.ts: a cell of a register, its totals row, and a cell of the other files. */
+const R_KEY = R + 13, T_KEY = R + 14, KEY = R + 15;
 const BLUE = 3 + FILL_KEYS.length, ORANGE = BLUE + 1, PALE = BLUE + 2;
 const XFS = [
   `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`,
@@ -81,6 +84,9 @@ const XFS = [
   // A format takes two conditions, so a large loss needs its own to be grouped in lakhs.
   xf(0, 0, 3, "right", 167),
   xf(2, ORANGE, 3, "right", 167),
+  xf(2, 0, 3, "center", 0, true),
+  xf(2, ORANGE, 3, "center"),
+  xf(2, 0, 1, "center"),
 ];
 const STYLES =
   `${XML}<styleSheet xmlns="${MAIN}">` +
@@ -101,7 +107,7 @@ const col = (i: number): string => (i >= 26 ? col(Math.floor(i / 26) - 1) : "") 
 function cellXml(ref: string, v: Cell, style: number): string {
   if (typeof v === "number") return `<c r="${ref}" s="${style === T_LEFT ? T_NUM : style === R_LEFT || style === R_CENTRE ? R_NUM : style}"><v>${v}</v></c>`;
   if (typeof v === "object" && "min" in v) return `<c r="${ref}" s="${TIME}"><v>${v.min / 1440}</v></c>`;
-  if (typeof v === "object" && "inr" in v) return `<c r="${ref}" s="${v.inr < 0 ? (style === T_LEFT ? T_LOSS : R_LOSS) : style === T_LEFT ? T_INR : R_INR}"><v>${v.inr}</v></c>`;
+  if (typeof v === "object" && "inr" in v) return `<c r="${ref}" s="${v.inr < 0 ? (style === T_LEFT || style === T_KEY ? T_LOSS : R_LOSS) : style === T_LEFT || style === T_KEY ? T_INR : R_INR}"><v>${v.inr}</v></c>`;
   if (typeof v === "object" && "day" in v) return `<c r="${ref}" s="${R_DAY}"><v>${Math.round(Date.parse(`${v.day}T00:00:00Z`) / 86_400_000) + 25_569}</v></c>`;
   const [text, s] = typeof v === "string" ? [v, style] : [v.text, fillStyle(v.fill)];
   return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xml(text)}</t></is></c>`;
@@ -113,13 +119,14 @@ function reportXml(s: Sheet): string {
     `<row r="${r}"${height ? ` ht="${height}" customHeight="1"` : ""}>${cells.map((v, i) => cellXml(`${col(i)}${r}`, v, style(i))).join("")}</row>`;
   const across = (text: string) => s.head.map((_, i) => (i ? "" : text));
   const end = 3 + Math.max(1, s.rows.length);
-  const body = s.rows.length ? s.rows.map((c, i) => row(4 + i, c, (n) => (s.left.includes(n) ? R_LEFT : R_CENTRE))) : [row(4, across(s.empty), () => R_CENTRE)];
+  const key = s.head.map(isCentred);
+  const body = s.rows.length ? s.rows.map((c, i) => row(4 + i, c, (n) => (key[n] ? R_KEY : s.left.includes(n) ? R_LEFT : R_CENTRE))) : [row(4, across(s.empty), () => R_CENTRE)];
   const merges = [`A1:${last}1`, `A2:${last}2`, ...(s.rows.length ? [] : [`A4:${last}4`])];
   return (
     `${XML}<worksheet xmlns="${MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>` +
     `<sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ${s.freeze ? `xSplit="${s.freeze}" ` : ""}ySplit="3" topLeftCell="${col(s.freeze ?? 0)}4" activePane="${s.freeze ? "bottomRight" : "bottomLeft"}" state="frozen"/></sheetView></sheetViews>` +
     `<cols>${s.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` +
-    `<sheetData>${row(1, across(s.title), () => R_TITLE, 30)}${row(2, across(s.note ?? ""), () => R_NOTE, 20)}${row(3, s.head, () => R_HEAD, 32)}${body.join("")}${s.total && s.rows.length ? row(end + 1, s.total, () => T_LEFT, 22) : ""}</sheetData>` +
+    `<sheetData>${row(1, across(s.title), () => R_TITLE, 30)}${row(2, across(s.note ?? ""), () => R_NOTE, 20)}${row(3, s.head, () => R_HEAD, 32)}${body.join("")}${s.total && s.rows.length ? row(end + 1, s.total, (n) => (key[n] && n ? T_KEY : T_LEFT), 22) : ""}</sheetData>` +
     `${s.rows.length ? `<autoFilter ref="A3:${last}${end}"/>` : ""}` +
     `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` +
     `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`
@@ -135,8 +142,9 @@ function sheetXml(s: Sheet): string {
   const across = (text: string) => s.head.map((_, i) => (i ? "" : text));
   const headAt = s.note ? 3 : 2;
   const first = headAt + 1;
+  const key = s.head.map(isCentred);
   const body = s.rows.length
-    ? s.rows.map((cells, i) => row(first + i, cells, (c) => (s.left.includes(c) ? LEFT : CENTRE)))
+    ? s.rows.map((cells, i) => row(first + i, cells, (c) => (key[c] ? KEY : s.left.includes(c) ? LEFT : CENTRE)))
     : [row(first, across(s.empty), () => CENTRE)];
   const merges = [`A1:${last}1`, ...(s.note ? [`A2:${last}2`] : []), ...(s.rows.length ? [] : [`A${first}:${last}${first}`])];
   const pane = s.freeze

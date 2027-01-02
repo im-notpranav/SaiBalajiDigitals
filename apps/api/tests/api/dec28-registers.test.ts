@@ -185,7 +185,7 @@ describe("Profit & Loss", () => {
 
   it("its Excel file has every sheet", async () => {
     const f = await file(owner, `/api/reports/profit/export?from=${today()}&to=${today()}`);
-    expect(f.names).toEqual(["Summary", "Closed Orders", "Order Lines", "Order Payments", "Company Costs", "By Line Item", "By Client", "Free Work", "Running, Not Final", "Costs Missing"]);
+    expect(f.names).toEqual(["Summary", "Closed Orders", "Order Lines", "Order Payments", "Order Purchases", "Company Costs", "By Line Item", "By Client", "Free Work", "Running, Not Final", "Costs Missing"]);
   });
 });
 

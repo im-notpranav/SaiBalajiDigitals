@@ -21,6 +21,14 @@ export interface BillingFigures {
   over_billed: number;
 }
 
+/** The two tags on an order's bills (owner, 2027-01-02). Null when it has neither. */
+export interface BillTags {
+  /** Still to bill on an order billed in part, before tax; 0 for none. */
+  balance: number;
+  /** The bills whose signed second copy is not back. */
+  copies: string[];
+}
+
 export type CloseRequestStatus = "Requested" | "Approved" | "Rejected";
 
 export interface CloseRequest {
@@ -73,6 +81,7 @@ export interface OverdueBill {
   amount_received: number;
   outstanding: number;
   days_overdue: number;
+  bill_tags?: BillTags | null;
 }
 
 export interface OverdueReport {
@@ -108,6 +117,7 @@ export interface ToBillRow {
   billed: number;
   /** Installed work not yet on a bill: the most the next bill may be. */
   can_bill_now: number;
+  bill_tags?: BillTags | null;
   days_waiting: number;
   waiting_since: string;
   lines_installed: number;
@@ -138,6 +148,8 @@ export type BillState = "unpaid" | "part_paid" | "paid" | "closed";
 export type BillView = "collect" | "overdue" | "paid" | "all";
 
 export interface BillRow {
+  /** The tags of the whole order, so they may be about another bill of it. */
+  bill_tags?: BillTags | null;
   /** Null for a cash customer's order whose bill comes at the installation. */
   invoice_id: number | null;
   invoice_no: string | null;

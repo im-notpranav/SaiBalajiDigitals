@@ -15,6 +15,8 @@ import { AgingBadge, ScrollTable, formatCurrency, type AgingThresholds } from "@
 import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { fetchBills, type BillRow, type BillView } from "@/api/billing";
+import { BillNumber } from "@/components/billing/BillNumber";
+import { BillTags } from "@/components/billing/BillTags";
 import { BillPapersDialog, PapersLine } from "@/components/billing/BillPaperMarks";
 import { StatementButton } from "@/components/billing/StatementButton";
 import { TopClientsPanel } from "@/components/csm/TopClients";
@@ -154,8 +156,8 @@ function Receivables() {
                         className="border-b transition-colors last:border-0 hover:bg-blue-500/5"
                       >
                         <td className="whitespace-nowrap px-4 py-2.5 text-xs">
-                          {hasPapers(b) && <Checkbox className="mr-3 align-middle" onClick={(e) => e.stopPropagation()} aria-label={`Pick bill ${b.invoice_no}`} checked={picked.has(b.invoice_id!)} onCheckedChange={(on) => setPicked((s) => { const next = new Set(s); if (on) next.add(b.invoice_id!); else next.delete(b.invoice_id!); return next; })} />}
-                          {!b.is_cash && !b.no_bill && <span className="font-medium">{b.invoice_no}</span>}
+                          {hasPapers(b) && <Checkbox className="mr-3 inline-grid align-middle" onClick={(e) => e.stopPropagation()} aria-label={`Pick bill ${b.invoice_no}`} checked={picked.has(b.invoice_id!)} onCheckedChange={(on) => setPicked((s) => { const next = new Set(s); if (on) next.add(b.invoice_id!); else next.delete(b.invoice_id!); return next; })} />}
+                          {!b.is_cash && !b.no_bill && <BillNumber orderId={b.order_id} invoiceId={b.invoice_id!} no={b.invoice_no} />}
                           {(b.is_cash || b.no_bill) && (
                             <span className="rounded-full border border-orange-500/30 bg-orange-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-400">
                               {b.is_cash ? "Cash" : "No Bill"}
@@ -173,6 +175,7 @@ function Receivables() {
                             {b.order_no}<BranchTag of={b} />
                           </Link>
                           <CsmTag id={b.csm_id} name={b.csm_name} className="block" />
+                          <BillTags of={b} className="mt-1 flex-col" />
                         </td>
                         <td className="px-4 py-2.5 text-xs">
                           <ClientName name={b.client_name} person={b.cash_contact?.name} className={b.is_cash ? "text-sm font-semibold" : undefined} />

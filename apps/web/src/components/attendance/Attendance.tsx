@@ -1,6 +1,7 @@
 import { CameraPhoto } from "./CameraPhoto";
 import { BoxTimes, DaySummary, DayTimes, dayWords, timesSaid } from "./DayParts";
 import { kindOf, DAY_KINDS } from "./day-kinds";
+import { clockOf, DaysToAsk, PermissionDialog } from "./Permission";
 import { AskOfficeLeave, CorrectDay, MyAttendanceRequests } from "./Requests";
 import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -112,7 +113,7 @@ export function MonthCalendar({ today, entries, days, onOpen }: { today: string;
       : info.overtime.map((o) => ({ ...o, open: false, waiting: false }));
     const worked = info.status === "PRESENT" || info.status === "HALF_DAY" || !!info.cut;
     const status: DayStatus | null = !worked && overtime.length ? "OVERTIME" : info.status;
-    return { info, day: info.day, opens: list.length > 0 || !!info.in_at || info.status === "ABSENT" || info.asked || !!info.corrected, overtime, worked, status, day_off: info.day_off };
+    return { info, day: info.day, opens: list.length > 0 || !!info.in_at || !!info.out_at || info.status === "ABSENT" || info.asked || !!info.corrected, overtime, worked, status, day_off: info.day_off };
   });
   const total = (s: DayStatus) => boxes.filter((b) => (s === "OVERTIME" ? b.overtime.length > 0 : b.status === s)).length;
 
@@ -546,7 +547,8 @@ export function MonthTotals({ entries, days }: { entries: AttendanceEntry[]; day
   const full = count((d) => d.status === "PRESENT");
   const half = count((d) => d.status === "HALF_DAY");
   const absent = count((d) => d.status === "ABSENT");
-  const late = count((d) => d.late || d.early);
+  // As the month counts them: without the permitted ones, nor those of field staff.
+  const late = count((d) => d.late_no !== null);
   const ot = overtimeOf(entries) || days.reduce((n, d) => n + d.overtime_minutes, 0);
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
@@ -578,6 +580,7 @@ export function MyAttendance({ openDay }: { openDay?: string }) {
       {isLoading ? <LoadingState label="Loading your calendar…" /> : !data ? <ErrorState error={error} onRetry={() => refetch()} /> : (
         <div className="grid gap-4">
           <MonthCalendar today={data.today} entries={data.entries} days={data.days} onOpen={(d) => setDay(d.day)} />
+          <DaysToAsk days={data.days} />
           {asked && <MyAttendanceRequests rows={asked.requests} today={asked.today} />}
         </div>
       )}
@@ -592,6 +595,7 @@ export function OfficeAttendance({ openDay }: { openDay?: string }) {
   const [month, setMonth] = useState(() => (openDay ? attendanceMonthOf(openDay) : thisAttendanceMonth()));
   const [day, setDay] = useState(openDay);
   const [leave, setLeave] = useState(false);
+  const [permit, setPermit] = useState(false);
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["attendance", "requests", "mine", month], queryFn: () => fetchMyAttendanceRequests(month), refetchInterval: 300_000 });
   const info = data?.days.find((d) => d.day === day);
   return (
@@ -599,8 +603,12 @@ export function OfficeAttendance({ openDay }: { openDay?: string }) {
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <MonthPicker attendance month={month} onChange={setMonth} />
         {!!data?.days.length && <MonthTotals entries={[]} days={data.days} />}
-        <Button className="sm:ml-auto" onClick={() => setLeave(true)}><CalendarOff aria-hidden /> Ask for leave</Button>
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <Button variant="outline" onClick={() => setPermit(true)}><Clock aria-hidden /> Late or early permission</Button>
+          <Button onClick={() => setLeave(true)}><CalendarOff aria-hidden /> Ask for leave</Button>
+        </div>
       </div>
+      {data && <p className="mb-3 text-sm text-muted-foreground">Your day is from <strong>{clockOf(data.timing.in)}</strong> to <strong>{clockOf(data.timing.out)}</strong>. The first 3 late or early days of a month are free, and after them every third one is absent.</p>}
       {isLoading ? <LoadingState label="Loading your calendar…" /> : !data ? <ErrorState error={error} onRetry={() => refetch()} /> : (
         <div className="grid gap-4">
           {data.days.length ? (
@@ -608,11 +616,13 @@ export function OfficeAttendance({ openDay }: { openDay?: string }) {
           ) : (
             <EmptyState icon={Clock} title={data.linked ? "No punches this month" : "Your number on the office machine is not linked yet"} description={data.linked ? undefined : "Ask Cost Control to link it. Your days then show here."} />
           )}
+          <DaysToAsk days={data.days} />
           <MyAttendanceRequests rows={data.requests} today={data.today} />
         </div>
       )}
       <EntryDialog shown={info ? { name: user?.name ?? "My day", day: info, entries: [] } : null} startFix={!!openDay && day === openDay} onClose={() => setDay(undefined)} />
       {leave && <AskOfficeLeave onClose={() => setLeave(false)} />}
+      {permit && <PermissionDialog kind="LATE" timing={data?.timing} onClose={() => setPermit(false)} />}
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { as, makeUser, prisma, uniq } from "./helpers";
 
-/** Punches on the office machines as attendance, for everyone (owner, 2027-01-01). */
+/** Punches on the office machines as attendance, for everyone (owner, 2027-01-01). The late days that count as absent are in jan02-attendance.test.ts. */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 let boss: U, ccm: U, manager: U, designer: U, csm: U, paster: U, quiet: U;
@@ -36,7 +36,7 @@ beforeAll(async () => {
   [paster, pNo] = await linked("PASTER");
   listedNo = number();
   await prisma.bioPerson.create({ data: { number: listedNo, name: listed, designation: "Welder" } });
-  // Late three times in the month, and the same for the CSM.
+  // Late three times in the month, which is free, and the same for the CSM.
   for (const who of [dNo, cNo]) {
     for (const d of WEEK.slice(0, 3)) await punches(who, d, "10:00", "18:30");
     await punches(who, WEEK[3]!, "09:30", "15:30");
@@ -58,35 +58,22 @@ afterAll(async () => {
 });
 
 describe("the days", () => {
-  it("have the punch in and out, and the third late is a half day for office staff", async () => {
+  it("have the punch in and out, and the first three lates are free", async () => {
     const d = await daysOf(`user_id=${designer.id}`);
     expect(d[WEEK[0]!]).toMatchObject({ status: "PRESENT", late: true, in_at: at(WEEK[0]!, "10:00").toISOString(), out_at: at(WEEK[0]!, "18:30").toISOString(), source: "MACHINE" });
-    expect(d[WEEK[2]!]).toMatchObject({ status: "HALF_DAY", cut: "LATES", late: true });
+    expect(d[WEEK[2]!]).toMatchObject({ status: "PRESENT", cut: null, late: true, late_no: 3 });
     expect(d[WEEK[3]!]).toMatchObject({ status: "HALF_DAY", cut: "LEFT_EARLY" });
     expect(d[WEEK[4]!]).toMatchObject({ status: "HALF_DAY", cut: "ONE_PUNCH", out_at: null });
   });
 
-  it("make a CSM absent on the third late, with the times still shown", async () => {
+  it("are the same for a CSM, on the office's page and their own", async () => {
     const people = (await as(boss).get("/api/csm-requests/attendance?month=2027-01")).body.people;
     const mine = people.find((p: any) => p.user_id === csm.id);
-    expect(mine).toMatchObject({ present: 2, half_days: 2, days: 3, lates: 3 });
+    expect(mine).toMatchObject({ present: 3, half_days: 2, days: 4, lates: 3 });
     const third = mine.calendar.find((d: any) => d.day === WEEK[2]);
-    expect(third).toMatchObject({ status: "ABSENT", cut: "LATES", in_at: at(WEEK[2]!, "10:00").toISOString() });
+    expect(third).toMatchObject({ status: "PRESENT", late: true, in_at: at(WEEK[2]!, "10:00").toISOString() });
     const own = (await as(csm).get("/api/attendance/mine?month=2027-01")).body;
-    expect(own.days.find((d: any) => d.day === WEEK[2])).toMatchObject({ status: "ABSENT" });
-  });
-
-  it("do not count a late on a day with an approved visit, so the third one is another day", async () => {
-    const status = async () => {
-      const { people } = (await as(boss).get("/api/csm-requests/attendance?month=2027-01")).body;
-      return people.find((p: any) => p.user_id === csm.id).calendar.find((d: any) => d.day === WEEK[2]).status;
-    };
-    const visit = { user_id: csm.id, kind: "VISIT", day: new Date(WEEK[0]!), reason: "Site check", client_name: "Test client", area: "Ameerpet" } as const;
-    const asked = await prisma.csmDayRequest.create({ data: { ...visit, status: "PENDING" } });
-    expect(await status()).toBe("ABSENT");
-    await prisma.csmDayRequest.update({ where: { id: asked.id }, data: { status: "APPROVED" } });
-    expect(await status()).toBe("PRESENT");
-    await prisma.csmDayRequest.delete({ where: { id: asked.id } });
+    expect(own.days.find((d: any) => d.day === WEEK[2])).toMatchObject({ status: "PRESENT", late_no: 3 });
   });
 
   it("are absent without a punch only after the first one, and when the machine was working", async () => {
@@ -137,11 +124,5 @@ describe("who is on the lists", () => {
     for (const u of [boss, ccm]) expect((await totalOf(csm.name, u))?.absent).toBeGreaterThan(0);
     expect(await totalOf(csm.name, manager)).toBeUndefined();
     expect(await daysOf(`user_id=${csm.id}`, manager)).toEqual({});
-  });
-
-  it("the third late is right on a single day's report too", async () => {
-    const { rows } = (await as(boss).get(`/api/attendance/daily?date=${WEEK[2]}`)).body;
-    expect(rows.find((r: any) => r.user_id === designer.id)).toMatchObject({ status: "HALF_DAY", cut: "LATES" });
-    expect(rows.find((r: any) => r.user_id === csm.id)).toMatchObject({ status: "ABSENT", cut: "LATES" });
   });
 });

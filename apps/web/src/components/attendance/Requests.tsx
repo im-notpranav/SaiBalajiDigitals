@@ -21,14 +21,18 @@ import { friendlyError } from "@/lib/friendly-error";
 import { askConfirm } from "@/lib/title-case";
 import { cn } from "@/lib/utils";
 import { timesSaid } from "./DayParts";
+import { DecidedBy } from "./DecidedBy";
+import { PermissionDialog, type PermissionKind } from "./Permission";
 import { kindOf } from "./day-kinds";
 
 /**
- * Corrections of a day, and leave of office staff (owner, 2027-01-01): the forms to ask on, a
+ * Corrections of a day, and leave of office staff (owner, 2027-01-01): the forms to ask on (the one
+ * for permission to be late or leave early is in Permission.tsx), a
  * person's own list, and what waits for the Admin. Everyone asks; only the Admin approves.
  */
 
-const KIND = { TIMES: "Time correction", FULL_DAY: "Count as a full day", LEAVE: "Leave" } as const;
+const KIND = { TIMES: "Time correction", FULL_DAY: "Count as present", LEAVE: "Leave", LATE: "Late permission", EARLY: "Early permission" } as const;
+const isPermission = (kind: AttendanceRequest["kind"]): kind is PermissionKind => kind === "LATE" || kind === "EARLY";
 const short = (day: string) => format(new Date(`${day}T00:00:00`), "EEE, dd MMM yyyy");
 const time = (iso: string | null) => (iso ? format(new Date(iso), "h:mm a") : "none");
 const hhmm = (iso: string | null | undefined) => (iso ? format(new Date(iso), "HH:mm") : "");
@@ -39,12 +43,12 @@ const asksFor = (r: AttendanceRequest) => (r.kind === "TIMES" ? `In ${time(r.in_
 const refresh = (qc: QueryClient) => {
   for (const key of ["attendance", "payroll", "my-pay", "csm-attendance", "admin-waiting", "approvals", "pending-tasks", "my-requests"]) void qc.invalidateQueries({ queryKey: [key] });
 };
-function useAsk(onDone: () => void) {
+export function useAsk(onDone: () => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: askAttendance,
     onSuccess: ({ request: r }) => {
-      if (r.status === "APPROVED") toast.success(r.kind === "LEAVE" ? "Leave recorded" : "Day corrected");
+      if (r.status === "APPROVED") toast.success(r.kind === "LEAVE" ? "Leave recorded" : isPermission(r.kind) ? "Permission given" : "Day corrected");
       else toast.success("Sent to the Admin", { description: "You are told when it is decided." });
       refresh(qc);
       onDone();
@@ -63,13 +67,15 @@ interface FormProps {
   who?: Pick<StaffPerson, "key" | "user_id">;
   /** One sent back: the form opens as it was filled in. */
   back?: Again<"attendance">;
+  /** What to correct at first. */
+  first?: "TIMES" | "FULL_DAY";
   onDone: () => void;
 }
 
-function CorrectionForm({ day, now, who, back, onDone }: FormProps) {
+function CorrectionForm({ day, now, who, back, first, onDone }: FormProps) {
   const admin = useAuth().user?.role === "ADMIN" && !!who;
   const had = { in: hhmm(now?.in_at), out: hhmm(now?.out_at) };
-  const [kind, setKind] = useState<"TIMES" | "FULL_DAY">(back?.ask.kind === "FULL_DAY" ? "FULL_DAY" : "TIMES");
+  const [kind, setKind] = useState<"TIMES" | "FULL_DAY">(back?.ask.kind === "FULL_DAY" ? "FULL_DAY" : (first ?? "TIMES"));
   const [inAt, setIn] = useState(back?.ask.in_time || had.in);
   const [outAt, setOut] = useState(back?.ask.out_time || had.out);
   const [reason, setReason] = useState(back?.ask.reason ?? "");
@@ -85,14 +91,14 @@ function CorrectionForm({ day, now, who, back, onDone }: FormProps) {
   };
   return (
     <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (ok && !ask.isPending) send(); }}>
-      {canFull && <ViewTabs label="What to correct" views={[{ key: "TIMES", label: "Right times" }, { key: "FULL_DAY", label: "Count as a full day" }]} value={kind} onChange={setKind} />}
+      {canFull && <ViewTabs label="What to correct" views={[{ key: "TIMES", label: "Right times" }, { key: "FULL_DAY", label: "Count as present" }]} value={kind} onChange={setKind} />}
       {times ? (
         <div className="grid grid-cols-2 gap-3">
           <label className="grid gap-1 text-xs font-medium">Time in<Input type="time" required value={inAt} onChange={(e) => setIn(e.target.value)} /></label>
           <label className="grid gap-1 text-xs font-medium">Time out<Input type="time" required value={outAt} onChange={(e) => setOut(e.target.value)} /></label>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">The times stay as they are, and the day counts in full.</p>
+        <p className="text-sm text-muted-foreground">The times stay as they are, and the day counts as present in full.</p>
       )}
       <label className="grid gap-1 text-xs font-medium">Reason<Textarea rows={2} maxLength={500} required value={reason} onChange={(e) => setReason(e.target.value)} /></label>
       <Button type="submit" className="justify-self-end" disabled={!ok || ask.isPending}>{ask.isPending && <Loader2 className="animate-spin" aria-hidden />} {admin ? "Save" : "Ask the Admin"}</Button>
@@ -103,15 +109,25 @@ function CorrectionForm({ day, now, who, back, onDone }: FormProps) {
 /** In a day's own window: what was asked or corrected, and the way to ask. `start` opens the form at once. */
 export function CorrectDay({ day, who, start, onDone }: { day: StaffDay; who?: Pick<StaffPerson, "key" | "user_id">; start?: boolean; onDone: () => void }) {
   const role = useAuth().user?.role;
-  const [open, setOpen] = useState(!!start);
+  const [open, setOpen] = useState<"TIMES" | "FULL_DAY" | null>(start ? "TIMES" : null);
+  const [permit, setPermit] = useState<PermissionKind | null>(null);
   const mayAsk = !who || role === "ADMIN" || role === "COST_CONTROL_MANAGER";
   const blank = !day.status && !day.day_off && day.employed && day.day < format(new Date(), "yyyy-MM-dd");
   // Nothing to correct on leave, on a day off without work, or on a day to come.
-  const can = mayAsk && !day.asked && (!!day.in_at || day.status === "ABSENT" || !!day.corrected || blank);
+  const can = mayAsk && !day.asked && (!!day.in_at || !!day.out_at || day.status === "ABSENT" || !!day.corrected || blank);
   if (day.asked) return <p className="flex items-center gap-2 rounded-lg bg-orange-500/10 px-3 py-2 text-sm"><Clock className="h-4 w-4 shrink-0 text-orange-600" aria-hidden /> A request for this day waits for the Admin.</p>;
   if (!can) return null;
-  if (!open) return <Button variant="outline" className="justify-self-start" onClick={() => setOpen(true)}><PencilLine aria-hidden /> {who && role === "ADMIN" ? "Correct this day" : "Ask the Admin to correct this day"}</Button>;
-  return <section aria-label="Correct this day" className="rounded-xl border bg-muted/20 p-3"><CorrectionForm day={day.day} now={day} who={who} onDone={onDone} /></section>;
+  if (open) return <section aria-label="Correct this day" className="rounded-xl border bg-muted/20 p-3"><CorrectionForm day={day.day} now={day} who={who} first={open} onDone={onDone} /></section>;
+  const admin = who && role === "ADMIN";
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" onClick={() => setOpen("TIMES")}><PencilLine aria-hidden /> {admin ? "Correct this day" : "Ask the Admin to correct this day"}</Button>
+      {(day.status === "HALF_DAY" || day.status === "ABSENT") && <Button variant="outline" onClick={() => setOpen("FULL_DAY")}><Check aria-hidden /> {admin ? "Count as present" : "Ask to count as present"}</Button>}
+      {day.late && day.late_no !== null && !day.late_permit && <Button variant="outline" onClick={() => setPermit("LATE")}><Clock aria-hidden /> {admin ? "Permit the late login" : "Ask for late permission"}</Button>}
+      {day.early && day.late_no !== null && !day.early_permit && <Button variant="outline" onClick={() => setPermit("EARLY")}><Clock aria-hidden /> {admin ? "Permit the early logout" : "Ask for early permission"}</Button>}
+      {permit && <PermissionDialog kind={permit} day={day.day} who={who} onClose={() => { setPermit(null); onDone(); }} />}
+    </div>
+  );
 }
 
 /** The same form in a window of its own. */
@@ -121,7 +137,7 @@ export function CorrectionDialog({ name, onDone, ...form }: FormProps & { name: 
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{name ? `Correct the day of ${name}` : "Correct my day"}</DialogTitle>
-          <DialogDescription>{[short(form.day), form.now?.in_at && `now in ${time(form.now.in_at)}, out ${time(form.now.out_at)}`].filter(Boolean).join(", ")}</DialogDescription>
+          <DialogDescription>{[short(form.day), (form.now?.in_at || form.now?.out_at) && `now in ${time(form.now.in_at)}, out ${time(form.now.out_at)}`].filter(Boolean).join(", ")}</DialogDescription>
         </DialogHeader>
         {form.back && <SentBackNote back={form.back} asked />}
         <CorrectionForm {...form} onDone={onDone} />
@@ -202,6 +218,7 @@ export function SettleDays({ who, name, from: first, to: last, onClose }: { who:
 export function AttendanceAgain({ back, onClose }: { back: Again<"attendance">; onClose: () => void }) {
   const { user_id, number, name } = back.ask;
   const who = user_id || number ? { key: number ?? `u${user_id}`, user_id } : undefined;
+  if (isPermission(back.ask.kind)) return <PermissionDialog kind={back.ask.kind} who={who} name={name} back={back} onClose={onClose} />;
   return back.ask.kind === "LEAVE" ? <AskOfficeLeave who={who} name={name} back={back} onClose={onClose} /> : <CorrectionDialog name={name} day={back.ask.day} who={who} back={back} onDone={onClose} />;
 }
 
@@ -219,7 +236,7 @@ export function MyAttendanceRequests({ rows, today }: { rows: AttendanceRequest[
   });
   if (!rows.length) return null;
   return (
-    <Panel title="Corrections and leave" description="What was asked for this month. The Admin approves it." className="[&_h3]:text-base">
+    <Panel title="Corrections, leave and permissions" description="What was asked for this month. The Admin approves it." className="[&_h3]:text-base">
       <ul className="divide-y">
         {rows.map((r) => {
           const [label, look] = r.sent_back ? [SENT_BACK.label, SENT_BACK.cls] : PILL[r.status];
@@ -228,10 +245,10 @@ export function MyAttendanceRequests({ rows, today }: { rows: AttendanceRequest[
               <span className="min-w-0 flex-1 basis-56">
                 <strong>{asksFor(r)}</strong> <span className="text-muted-foreground">{dates(r)}</span>
                 <span className="as-typed block text-xs text-muted-foreground">{r.reason}</span>
-                {r.decision_note && <span className="as-typed block text-xs">{r.decider?.name}: {r.decision_note}</span>}
+                <DecidedBy of={r} />
               </span>
               <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", look)}>{label}</span>
-              {(r.status === "PENDING" || (r.status === "APPROVED" && r.kind === "LEAVE" && r.day > today)) && (
+              {(r.status === "PENDING" || (r.status === "APPROVED" && (r.kind === "LEAVE" || isPermission(r.kind)) && r.day > today)) && (
                 <Button size="sm" variant="outline" disabled={drop.isPending} onClick={() => askConfirm("Withdraw this request?") && drop.mutate(r.id)}>Withdraw</Button>
               )}
             </li>

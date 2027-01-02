@@ -38,7 +38,7 @@ const otIn = (r: ReportRow, i: number) => (r.overtime[i] ? clock(r.overtime[i].i
 
 const RULES = (
   <p className="text-xs text-muted-foreground">
-    Office staff and CSMs: 9:30 am to 6:30 pm, with 15 minutes of grace. Under 5 hours, or leaving before 4 pm, is a half day. Every third late or early day of a month is a half day, and absent for a CSM. Field staff: a day under 8 hours is a half day, and at most 10 duty hours a day are counted. For everyone, a missing time out is a half day until it is corrected. Only approved overtime is counted here: at most 8 hours for each one, and 1 hour when its logout was missed.
+    Office staff and CSMs: one minute after their time to begin is late. The first 3 late or early days of a month are free, and after them every third one, the 6th, 9th and 12th, is absent; one the Admin permitted is not counted. Under 5 hours, or leaving before 4 pm, is a half day. A first punch at 4 pm or later is a logout, and the login is missing. Field staff: a day under 8 hours is a half day, at most 10 duty hours a day are counted, and a late start is only shown. For everyone, a missing login or logout is a half day until it is corrected. Days before 2 January 2027 are by the old times, 9:30 am to 6:30 pm with 15 minutes of grace. Only approved overtime is counted here: at most 8 hours for each one, and 1 hour when its logout was missed.
   </p>
 );
 
@@ -73,7 +73,7 @@ export function AttendanceReport({ who, at, onWho, canReview }: { /** The person
   );
   const t = useTableTools(
     rows,
-    { Person: (r) => r.name, Role: role, Date: { date: (r) => r.day }, Day: dayWord, Late: (r) => (r.late || r.early ? "Late or left early" : "On time"), Overtime: (r) => (r.overtime_minutes ? "With overtime" : "No overtime") },
+    { Person: (r) => r.name, Role: role, Date: { date: (r) => r.day }, Day: dayWord, Late: (r) => ((r.late && r.late_permit === "GIVEN") || (r.early && r.early_permit === "GIVEN") ? "Permitted" : r.late || r.early ? "Late or left early" : "On time"), Overtime: (r) => (r.overtime_minutes ? "With overtime" : "No overtime") },
     { label: "days", more: (r) => `${people.get(r.key)?.emp_code ?? ""} ${r.day_off ?? ""}` },
   );
 
@@ -193,7 +193,7 @@ export function AttendanceReport({ who, at, onWho, canReview }: { /** The person
                         <span className="font-medium">{r.name}</span>
                         <div className="text-xs text-muted-foreground">{[role(r), people.get(r.key)?.emp_code].filter(Boolean).join(" · ")}</div>
                       </TableCell>
-                      <TableCell className="tabular-nums">{clock(r.in_at, r.day)}</TableCell>
+                      <TableCell className="tabular-nums">{r.cut === "NO_IN" ? <span className="text-destructive">No punch in</span> : clock(r.in_at, r.day)}</TableCell>
                       <TableCell className="tabular-nums">{r.days === 0.5 && !r.out_at ? <span className="text-destructive">{r.source === "MACHINE" ? "No punch out" : "No logout"}</span> : clock(r.out_at, r.day)}</TableCell>
                       <TableCell>
                         <span className={r.days === 0.5 || r.status === "ABSENT" ? "font-medium text-destructive" : "font-medium"}>{dayWord(r)}</span>

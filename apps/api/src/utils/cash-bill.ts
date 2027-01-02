@@ -73,7 +73,7 @@ export async function issueCashBill(tx: any, orderId: number, at: Date = new Dat
   const what = client.is_cash ? "Cash bill" : "No Bill entry";
   const forWhom = cashLabel(order.client_name, (await cashContactsFor([order], tx)).get(orderId));
   const invoice = await tx.invoice.create({
-    data: { order_id: orderId, invoice_no, bill_amount: value, billing_date: at, billing_completed_at: at, is_cash: true },
+    data: { order_id: orderId, invoice_no, bill_amount: value, billing_date: at, billing_completed_at: at, is_cash: true, made_by_name: "System" },
   });
   await tx.orderStore.updateMany({ where: { order_id: orderId, invoice_id: null }, data: { invoice_id: invoice.id } });
 

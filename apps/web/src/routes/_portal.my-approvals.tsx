@@ -22,7 +22,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, openApprovalFile, useMyApprovals, type ApprovalRow, type LeaveData, type PaymentData } from "@/api/approvals";
+import { approvalKeys, decideApproval, fetchApprovalQueue, fetchStoredNames, useMyApprovals, type ApprovalRow, type LeaveData, type PaymentData } from "@/api/approvals";
+import { openFile } from "@/api/accounts";
 import type { NameRequest } from "@/api/masterLibrary";
 import type { LowRateOrder, WaitingCard } from "@/api/rateCards";
 import { LowRateReview } from "@/components/rates/LowRates";
@@ -244,7 +245,7 @@ function DecideBox({
   const leave = row.source === "csm_leave" ? (row.data as LeaveData) : null;
   const [cover, setCover] = useState<number | null>(null);
   const pick = !!leave?.needs_cover;
-  const files = row.source === "payment" ? (row.data as PaymentData).files : [];
+  const files = row.source === "payment" || row.source === "credit_note" ? (row.data as PaymentData).files : [];
   const decide = useMutation({
     mutationFn: (text: string) => decideApproval(row.source, row.id, how, { note: text.trim() || null, ...(how === "approve" && editable ? { amount: Number(amount) } : {}), ...(how === "approve" && pick && cover ? { cover_id: cover } : {}) }),
     onSuccess: () => {
@@ -278,7 +279,7 @@ function DecideBox({
         {files.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {files.map((f) => (
-              <Button key={f.id} type="button" size="sm" variant="outline" className="max-w-full" onClick={() => openApprovalFile(f.url).catch((e) => toast.error("Could not open the file", { description: friendlyError(e) }))}>
+              <Button key={f.id} type="button" size="sm" variant="outline" className="max-w-full" onClick={() => openFile(f.url, f.mime).catch((e) => toast.error("Could not open the file", { description: friendlyError(e) }))}>
                 <FileText className="mr-1.5 h-4 w-4 shrink-0" aria-hidden /> <span className="as-typed truncate">{f.name}</span>
               </Button>
             ))}

@@ -8,6 +8,8 @@ import { toast } from "sonner";
 import { askDay, decideDay, fetchDayRequests, fetchMyCsmDays, type DayRequest } from "@/api/csmRequests";
 import { fetchMyAttendanceRequests } from "@/api/attendanceRequests";
 import { hours, MonthPicker, StampDialog } from "@/components/attendance/Attendance";
+import { DecidedBy } from "@/components/attendance/DecidedBy";
+import { DaysToAsk, PermissionDialog } from "@/components/attendance/Permission";
 import { MyAttendanceRequests } from "@/components/attendance/Requests";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { ClientCombobox } from "@/components/orders/AutocompleteComboboxes";
@@ -91,6 +93,7 @@ export function MyDays({ openDay }: { openDay?: string }) {
   const [month, setMonth] = useState(() => (openDay ? attendanceMonthOf(openDay) : thisAttendanceMonth()));
   const { data: fixes } = useQuery({ queryKey: ["attendance", "requests", "mine", month], queryFn: () => fetchMyAttendanceRequests(month) });
   const [asking, setAsking] = useState<"VISIT" | "NO_UNIFORM" | null>(null);
+  const [permit, setPermit] = useState(false);
   const { data, isLoading, error, refetch } = useQuery(mine(month));
   const { data: asked } = useQuery({ queryKey: ["csm-days", month], queryFn: () => fetchDayRequests({ month }) });
   const withdraw = useMutation({
@@ -109,6 +112,7 @@ export function MyDays({ openDay }: { openDay?: string }) {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <MonthPicker attendance month={month} onChange={setMonth} />
         <div className="ml-auto flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setPermit(true)}><Clock aria-hidden /> Late or early permission</Button>
           <Button variant="outline" onClick={() => setAsking("NO_UNIFORM")}><Shirt aria-hidden /> No-uniform day</Button>
           <Button onClick={() => setAsking("VISIT")}><CalendarPlus aria-hidden /> Ask for a visit</Button>
         </div>
@@ -119,8 +123,9 @@ export function MyDays({ openDay }: { openDay?: string }) {
         <ErrorState error={error} onRetry={() => refetch()} />
       ) : (
         <div className="grid gap-4">
-          {t && <Figures items={[{ label: "Days present", value: String(t.days), note: t.half_days ? `${t.half_days} half` : undefined }, ...(data.daily_login ? [{ label: "No login", value: String(t.no_login) }] : []), { label: "Absent", value: String(t.absent) }, { label: "Late or left early", value: String(t.lates), note: "every third is absent" }, { label: "On leave", value: String(t.leave) }, { label: "Visits done", value: String(t.visits) }]} />}
+          {t && <Figures items={[{ label: "Days present", value: String(t.days), note: t.half_days ? `${t.half_days} half` : undefined }, ...(data.daily_login ? [{ label: "No login", value: String(t.no_login) }] : []), { label: "Absent", value: String(t.absent) }, { label: "Late or left early", value: String(t.lates), note: "first 3 free, then every 3rd is absent" }, { label: "On leave", value: String(t.leave) }, { label: "Visits done", value: String(t.visits) }]} />}
           <CsmCalendar today={data.today} days={data.days} name={t?.name ?? "My day"} openDay={openDay} dailyLogin={data.daily_login} />
+          <DaysToAsk days={data.days} />
           {fixes && <MyAttendanceRequests rows={fixes.requests} today={fixes.today} />}
           <Panel title="My requests" description="Visits and no-uniform days of this month. The Admin approves them." className="[&_h3]:text-base">
             {!asked?.requests.length ? (
@@ -132,7 +137,7 @@ export function MyDays({ openDay }: { openDay?: string }) {
                     <span className="min-w-0 flex-1 basis-56">
                       <strong>{r.kind === "VISIT" ? `${r.client_name}, ${r.area}` : "No-uniform day"}</strong> <span className="text-muted-foreground">{shortDay(r.day)}</span>
                       <span className="as-typed block text-xs text-muted-foreground">{r.reason}</span>
-                      {r.decision_note && <span className="as-typed block text-xs">{r.decider?.name}: {r.decision_note}</span>}
+                      <DecidedBy of={r} />
                     </span>
                     <DayPill of={r} />
                     {canDrop(r) && <Button size="sm" variant="outline" disabled={withdraw.isPending} onClick={() => askConfirm("Withdraw this request?") && withdraw.mutate(r.id)}>Withdraw</Button>}
@@ -143,6 +148,7 @@ export function MyDays({ openDay }: { openDay?: string }) {
           </Panel>
         </div>
       )}
+      {permit && <PermissionDialog kind="LATE" timing={fixes?.timing} onClose={() => setPermit(false)} />}
       {asking && <AskDay key={asking} kind={asking} onClose={() => setAsking(null)} />}
     </>
   );

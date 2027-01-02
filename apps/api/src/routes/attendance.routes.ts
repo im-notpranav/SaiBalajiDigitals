@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { attendancePhoto, attendanceReport, attendanceReportExcel, attendanceToFix, dailyAttendance, dailyAttendanceExcel, dayReportExcel, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, personDays, reviewAttendance } from "../controllers/attendance.controller";
+import { attendancePhoto, attendanceReport, attendanceReportExcel, attendanceToFix, dailyAttendance, dailyAttendanceExcel, dayBlocksExcel, dayReportExcel, FIELD_STAFF, listAttendance, logIn, logOut, myAttendance, overtimeIn, overtimeOut, personDays, reviewAttendance, shareDaily } from "../controllers/attendance.controller";
+import { getTiming, savePersonTiming, saveTiming } from "../controllers/attendance-timing.controller";
 import { machineDay, machineMonth, machineMonthExcel, machineSetup, saveLinks, saveList, saveMachine } from "../controllers/bio.controller";
 import { trackCode } from "../controllers/tracking.controller";
 import { recceAddress } from "../controllers/recce.controller";
@@ -27,8 +28,15 @@ router.get("/report/excel", authorize(...OFFICE), attendanceReportExcel);
 router.get("/to-fix", authorize(...OFFICE), attendanceToFix);
 router.get("/days", authorize(...OFFICE), personDays);
 router.get("/daily", authorize(...OFFICE), dailyAttendance);
+router.get("/daily/blocks/excel", authorize(...OFFICE), dayBlocksExcel);
+// Cost Control sends the day's report to WhatsApp each morning (owner, 2027-01-02).
+router.post("/daily/shared", authorize("COST_CONTROL_MANAGER", "ADMIN"), shareDaily);
 router.get("/daily/excel", authorize(...OFFICE), dailyAttendanceExcel);
 router.get("/daily/report/excel", authorize(...OFFICE), dayReportExcel);
+// The office timing by role, and of people with their own (owner, 2027-01-02).
+router.get("/timing", authorize(...OFFICE), getTiming);
+router.put("/timing", authorize("ADMIN"), saveTiming);
+router.put("/timing/people/:id", authorize("ADMIN"), savePersonTiming);
 // Punches from the BioMax machines (owner, 2026-12-31). Cost Control and the Admin say whose number is whose.
 router.get("/machine", authorize(...OFFICE), machineDay);
 router.get("/machine/month", authorize(...OFFICE), machineMonth);

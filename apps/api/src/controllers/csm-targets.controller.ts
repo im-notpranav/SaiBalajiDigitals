@@ -7,11 +7,12 @@ import { getSetting, setSetting } from "../utils/app-settings";
 import { withRole } from "../utils/roles";
 import { notifyUser } from "../services/notifications.service";
 import { todayIst } from "../utils/report-range";
-import { addMonths, fyMonths, incentiveOn, isMonth, monthDate, monthKey, owedBack, targetMonths, thisMonth, topClients } from "../services/csm-targets";
+import { addMonths, fyMonths, incentiveOn, isMonth, monthDate, monthKey, monthSpan, ordersMade, owedBack, targetMonths, thisMonth, topClients } from "../services/csm-targets";
 
 /**
  * CSM targets and incentive (owner, 2026-12-30). The Super Admin types a CSM's salary and the target
- * is that many times it; nobody else ever receives the salary. The Admin sets the slabs, and marks
+ * is that many times it, an amount typed, or a number of orders (owner, 2027-01-02); nobody else ever
+ * receives the salary. The Admin sets the slabs, and marks
  * each finished month Eligible or Not Eligible. A CSM sees their own figures.
  */
 
@@ -100,7 +101,9 @@ export const decideIncentive = async (req: Request, res: Response) => {
       const calculated = incentiveOn(row.excess, slabs);
       const amount = d.eligible ? round2(d.amount ?? calculated) : 0;
       if (d.eligible && Math.abs(amount - calculated) >= 0.005 && (d.reason?.length ?? 0) < 3) throw new HttpError(400, "Write why the amount is different from the calculation.");
-      const data = { eligible: d.eligible, reason: d.reason || null, target: row.target, achieved: row.achieved, slabs: slabs as unknown as Prisma.InputJsonValue, calculated, amount, decided_by: req.user!.id, decided_at: new Date() };
+      // Counted now, not read from the row: a month decided before shows the count it was decided on.
+      const orders = row.basis === "ORDERS" ? { order_target: row.order_target, orders_done: (await ordersMade(monthSpan(d.month), [d.user_id])).length } : { order_target: null, orders_done: null };
+      const data = { eligible: d.eligible, reason: d.reason || null, basis: row.basis ?? "SALARY", ...orders, target: row.target, achieved: row.achieved, slabs: slabs as unknown as Prisma.InputJsonValue, calculated, amount, decided_by: req.user!.id, decided_at: new Date() };
       return tx.csmIncentive.upsert({ where: { user_id_month: { user_id: d.user_id, month: monthDate(d.month) } }, create: { user_id: d.user_id, month: monthDate(d.month), ...data }, update: data });
     });
     await notifyUser(
@@ -202,7 +205,7 @@ export const targetSetup = async (_req: Request, res: Response) => {
     return res.json({
       month: now,
       people: people.map(({ csmTargets, ...p }) => {
-        const history = csmTargets.map((t) => ({ id: t.id, from: monthKey(t.from_month), salary: Number(t.salary), multiplier: Number(t.multiplier), target: Number(t.target), set_by: t.setter?.name ?? null }));
+        const history = csmTargets.map((t) => ({ id: t.id, from: monthKey(t.from_month), salary: Number(t.salary), multiplier: Number(t.multiplier), basis: t.basis, order_target: t.order_target, target: Number(t.target), set_by: t.setter?.name ?? null }));
         return { ...p, now: history.find((h) => h.from <= now) ?? null, history };
       }),
     });
@@ -215,6 +218,17 @@ const targetSchema = z.object({
   from: month,
   salary: z.number().min(0, "The salary cannot be below zero.").max(9_999_999),
   multiplier: z.number().positive("The multiplier must be more than zero.").max(1000).default(75),
+  basis: z.enum(["SALARY", "AMOUNT", "ORDERS"]).default("SALARY"),
+  /** AMOUNT only: the target typed in rupees. */
+  target: z.number().positive("Type the target amount.").max(9_999_999_999).nullish(),
+  /** ORDERS only. */
+  order_target: z.number().int("The number of orders must be a whole number.").positive("Type the number of orders.").max(99_999).nullish(),
+}).superRefine((d, ctx) => {
+  const need = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+  // Payroll reads the salary from here, so a target that is not made from it still needs it.
+  if (d.basis !== "SALARY" && !d.salary) need("salary", "Type the monthly salary. Payroll uses it.");
+  if (d.basis === "AMOUNT" && !d.target) need("target", "Type the target amount.");
+  if (d.basis === "ORDERS" && !d.order_target) need("order_target", "Type the number of orders.");
 });
 
 /** Months already decided keep the target they were decided on. */
@@ -223,7 +237,11 @@ async function openFrom(userId: number, from: string, until: string | null) {
   if (decided) throw new HttpError(409, `The incentive for ${monthName(monthKey(decided.month))} is already decided on the old target. Start the new one after it.`);
 }
 
-/** PUT /setup/:userId {from, salary, multiplier} : stands for every month from then on. A salary of 0 ends the target. */
+/**
+ * PUT /setup/:userId {from, salary, multiplier, basis, target?, order_target?} : stands for every month
+ * from then on. On the salary basis, a salary of 0 ends the target. A target in orders keeps the salary
+ * times the multiplier as the rupees the incentive slabs work from.
+ */
 export const saveTarget = async (req: Request, res: Response) => {
   try {
     const user_id = idOf(req.params.userId);
@@ -232,10 +250,12 @@ export const saveTarget = async (req: Request, res: Response) => {
     if (!person) throw new HttpError(404, "CSM not found");
     const next = await prisma.csmTarget.findFirst({ where: { user_id, from_month: { gt: monthDate(d.from) } }, orderBy: { from_month: "asc" } });
     await openFrom(user_id, d.from, next ? monthKey(next.from_month) : null);
-    const data = { salary: d.salary, multiplier: d.multiplier, target: round2(d.salary * d.multiplier), set_by: req.user!.id };
+    const target = d.basis === "AMOUNT" ? round2(d.target!) : round2(d.salary * d.multiplier);
+    const order_target = d.basis === "ORDERS" ? d.order_target! : null;
+    const data = { salary: d.salary, multiplier: d.multiplier, basis: d.basis, target, order_target, set_by: req.user!.id };
     await prisma.csmTarget.upsert({ where: { user_id_from_month: { user_id, from_month: monthDate(d.from) } }, create: { user_id, from_month: monthDate(d.from), ...data }, update: data });
-    if (data.target) await notifyUser(user_id, "Your monthly target", `From ${monthName(d.from)} your target is ${inr(data.target)}.`, "info", null, `targets/${d.from}`).catch(() => {});
-    return res.json({ target: data.target });
+    if (data.target) await notifyUser(user_id, "Your monthly target", `From ${monthName(d.from)} your target is ${order_target ? `${order_target} orders` : inr(target)}.`, "info", null, `targets/${d.from}`).catch(() => {});
+    return res.json({ target, order_target });
   } catch (err) {
     return fail(res, err, "saveTarget");
   }

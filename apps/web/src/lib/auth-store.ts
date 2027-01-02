@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authApi } from "../api/auth";
 import { queryClient } from "./query-client";
 import { forgetPushOnSignOut } from "./push";
+import { forgetUnsent } from "./chat-unsent";
 import { forgetPickedFy } from "./fy";
 import { forgetPickedBranch } from "./branch";
 
@@ -63,6 +64,8 @@ const AUTH_KEY = ["auth", "me"];
 async function setSignedInUser(user: AuthUser | null) {
   await queryClient.cancelQueries({ queryKey: AUTH_KEY });
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== AUTH_KEY[0] });
+  // Nobody finds, or sends, what the last person wrote in chat here.
+  if (queryClient.getQueryData<AuthUser | null>(AUTH_KEY)?.id !== user?.id) forgetUnsent();
   queryClient.setQueryData(AUTH_KEY, user);
 }
 

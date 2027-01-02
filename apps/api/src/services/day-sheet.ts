@@ -4,7 +4,8 @@ import { sizeText } from "../utils/line-money";
 /**
  * The work a day sheet lists by itself (owner, 2026-12-25): what was given to the person that day,
  * and what was given earlier and was still not finished on it. Each role has its own kind of work.
- * Manual jobs are kept apart (DaySheetEntry): only those are completed on the sheet itself.
+ * Manual jobs are kept apart (DaySheetEntry): only those are completed or taken off on the sheet
+ * itself. Listed work leaves by itself once it is done (owner, 2027-01-02).
  * No row carries money, so a sheet can be shown to anyone who may open it.
  */
 import { prisma } from "../utils/prisma";
@@ -32,6 +33,8 @@ export interface SheetRow {
   date: Date;
   order_id: number | null;
   order_no: string | null;
+  /** The order's own date; `date` is when the work came to this person. */
+  order_date: Date | null;
   client_name: string | null;
   area: string | null;
   work: string | null;
@@ -40,8 +43,6 @@ export interface SheetRow {
   next: string | null;
   /** Days since the client's bill, on an order that waits for its payment alone. */
   payment_days?: number;
-  /** When the step it stands at began. A mark made before this has lapsed (marksOn). */
-  since: Date;
   done_at: Date | null;
 }
 
@@ -75,7 +76,7 @@ const areasOf = (names: (string | null | undefined)[]) => {
   const all = [...new Set(names.map((n) => n?.trim()).filter((n): n is string => !!n))];
   return all.length ? `${all.slice(0, 3).join(", ")}${all.length > 3 ? ` +${all.length - 3}` : ""}` : null;
 };
-const orderCols = { id: true, order_no: true, client_name: true } as const;
+const orderCols = { id: true, order_no: true, client_name: true, date: true } as const;
 const sNo = (n: number) => `S${String(n).padStart(2, "0")}`;
 
 const orderInclude = {
@@ -89,18 +90,6 @@ type SheetOrder = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 const latest = (dates: (Date | null | undefined)[]): Date | null => {
   const times = dates.filter((d): d is Date => !!d).map((d) => d.getTime());
   return times.length ? new Date(Math.max(...times)) : null;
-};
-
-/**
- * When the newest line still to be made was first given, or null when none is left. Newest, so a line
- * added later brings a row back; first, so an operator taking a line already given does not.
- */
-const makingSince = (lines: { production_completed: boolean; installed_at: Date | null; machine_assigned_at: Date | null; assignments: { assigned_at: Date }[] }[]): Date | null => {
-  const given = lines
-    .filter((i) => !i.production_completed && !i.installed_at)
-    .map((i) => [i.machine_assigned_at, ...i.assignments.map((a) => a.assigned_at)].filter((d): d is Date => !!d).map((d) => d.getTime()))
-    .filter((times) => times.length > 0);
-  return latest(given.map((times) => new Date(Math.min(...times))));
 };
 
 /** Work made again that is still to be fitted: approved, or an urgent reprint that goes ahead of its approval. */
@@ -120,14 +109,6 @@ const ORDER_NEXT: Record<string, string> = {
 };
 
 const billedInFull = (o: SheetOrder) => o.status === "BillingCompleted" || (o.status === "Pending" && billingFigures(o).fully_billed);
-
-/** When the order came to the stage it is at, from what happened and never from a mere edit. */
-function stageStart(o: SheetOrder, stage: string, since: Date): Date {
-  if (stage === "In production") return makingSince(o.items) ?? since;
-  if (stage === "Awaiting billing") return latest(o.stores.map((s) => s.installed_at)) ?? o.created_at;
-  if (stage === "Awaiting payment" || stage.startsWith("Pending")) return latest(o.invoices.map((i) => i.created_at)) ?? o.created_at;
-  return since;
-}
 
 /** An order waiting for its client's payment alone is off the sheet for this many days (owner, 2027-01-01). */
 export const PAYMENT_WAIT_DAYS = 60;
@@ -187,12 +168,13 @@ async function csmRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
         date: o.created_at,
         order_id: o.id,
         order_no: o.order_no,
+        order_date: o.date,
         client_name: o.client_name,
         area: areasOf(o.stores.map((s) => s.location)),
         work: [awayName.has(o.created_by ?? 0) ? `For ${awayName.get(o.created_by!)}, on leave` : null, o.work_details].filter(Boolean).join(". ") || null,
       };
-      if (!stage) return [{ ...row, status: o.cancelled_at ? "Cancelled" : "Completed", next: null, since: o.created_at, done_at: o.closed_at ?? o.updated_at }];
-      if (wait && quiet) return [{ ...row, status: "Billed", next: null, since: wait.billed_at, done_at: wait.billed_at }];
+      if (!stage) return [{ ...row, status: o.cancelled_at ? "Cancelled" : "Completed", next: null, done_at: o.closed_at ?? o.updated_at }];
+      if (wait && quiet) return [{ ...row, status: "Billed", next: null, done_at: wait.billed_at }];
       // Billed in full, but a store, or work made again, is still to be fitted.
       const redo = billedInFull(o) ? redoLeft(o) : [];
       const status = wait ? "Awaiting payment" : redo.length ? (redo.every(isWarrantyRedo) ? "Warranty work open" : "Reprint open") : stage.stage === "Awaiting payment" ? "Awaiting installation" : stage.stage;
@@ -202,7 +184,6 @@ async function csmRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
           status,
           next: ORDER_NEXT[status] ?? null,
           ...(wait ? { payment_days } : {}),
-          since: latest([stageStart(o, stage.stage, stage.since), ...redo.map((i) => i.redo_decided_at ?? i.redo_at)])!,
           done_at: null,
         },
       ];
@@ -265,12 +246,12 @@ async function productionRows(w: DayWindow): Promise<SheetRow[]> {
       date,
       order_id: o.id,
       order_no: o.order_no,
+      order_date: o.date,
       client_name: o.client_name,
       area: areasOf(given.map((i) => i.orderStore.location)),
       work: [`${made.length} of ${given.length} ${given.length === 1 ? "line" : "lines"} made`, o.work_details].filter(Boolean).join(". "),
       status: done ? "Production complete" : "In production",
       next: done ? null : "Get the rest of the lines made",
-      since: makingSince(given) ?? date,
       done_at: done,
     });
   }
@@ -328,12 +309,12 @@ async function operatorRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
     date,
     order_id: i.order.id,
     order_no: i.order.order_no,
+    order_date: i.order.date,
     client_name: i.order.client_name,
     area: i.orderStore.location,
     work: `${sNo(i.orderStore.s_no)} ${i.orderStore.store_name}, line ${i.s_no}: ${i.media}, ${sizeText(i.width_inches, i.height_inches)}, qty ${Number(i.qty)}`,
     status,
     next: done ? null : next,
-    since: date,
     done_at: done,
   });
   const rows = taken.map((a) => {
@@ -367,12 +348,12 @@ async function designRows(w: DayWindow): Promise<SheetRow[]> {
       date: o.created_at,
       order_id: o.id,
       order_no: o.order_no,
+      order_date: o.date,
       client_name: o.client_name,
       area: areasOf(o.stores.map((s) => s.location)),
       work: o.work_details,
       status: o.design_path ? "Design set" : "Design not set",
       next: o.design_path ? null : "Set where its design files are",
-      since: o.created_at,
       done_at: o.design_path ? (o.design_set_at ?? o.created_at) : null,
     }))
     .filter((r) => onSheet(r.date, r.done_at, w));
@@ -392,7 +373,6 @@ async function jobRows(memberId: number | null, w: DayWindow): Promise<SheetRow[
     },
     select: {
       id: true, status: true, start_date: true, work_details: true, completion_note: true, completed_at: true, updated_at: true,
-      started_at: true, field_flag_at: true, sent_back_at: true,
       area: { select: { name: true } },
       order: { select: { ...orderCols, stores: { select: { location: true } } } },
       members: { select: { user: { select: { name: true } } } },
@@ -407,14 +387,12 @@ async function jobRows(memberId: number | null, w: DayWindow): Promise<SheetRow[
     date: new Date(j.start_date.getTime() - IST_MS),
     order_id: j.order?.id ?? null,
     order_no: j.order?.order_no ?? null,
+    order_date: j.order?.date ?? null,
     client_name: j.order?.client_name ?? null,
     area: j.area?.name ?? areasOf(j.order?.stores.map((s) => s.location) ?? []),
     work: [j.work_details, memberId ? null : j.members.map((m) => m.user.name).join(", "), j.completion_note].filter(Boolean).join(". ") || null,
     status: JOB_STATUS[j.status] ?? j.status,
     next: JOB_NEXT[j.status] ?? null,
-    // One moved to a later day is new work again, and so is one started, sent back, or stopped by its
-    // team. The job keeps no time for a hold the Production Manager sets, so a mark outlives that.
-    since: latest([new Date(j.start_date.getTime() - IST_MS), j.started_at, j.field_flag_at, j.sent_back_at])!,
     done_at: j.status === "COMPLETED" ? (j.completed_at ?? j.updated_at) : null,
   }));
 }
@@ -433,12 +411,12 @@ async function recceRows(userId: number, w: DayWindow): Promise<SheetRow[]> {
     date: r.created_at,
     order_id: r.order?.id ?? null,
     order_no: r.order?.order_no ?? r.recce_no,
+    order_date: r.order?.date ?? null,
     client_name: r.client_name || null,
     area: r.area_name || null,
     work: `Recce${r.store_name ? `: ${r.store_name}` : ""}`,
     status: r.status === "SUBMITTED" ? "Submitted" : "To do",
     next: r.status === "SUBMITTED" ? null : "Do the recce and submit it",
-    since: r.created_at,
     done_at: r.status === "SUBMITTED" ? (r.submitted_at ?? r.created_at) : null,
   }));
 }
@@ -451,7 +429,7 @@ async function billRows(w: DayWindow): Promise<SheetRow[]> {
       OR: [{ status: { notIn: ["CONFIRMED", "CANCELLED"] } }, { decided_at: { gte: w.start } }, { created_at: { gte: w.start } }],
     },
     select: {
-      id: true, status: true, created_at: true, submitted_at: true, decided_at: true, updated_at: true, asked_note: true, return_reason: true,
+      id: true, status: true, created_at: true, decided_at: true, updated_at: true, asked_note: true, return_reason: true,
       order: { select: { ...orderCols, stores: { select: { location: true } } } },
     },
     orderBy: { created_at: "desc" },
@@ -465,12 +443,12 @@ async function billRows(w: DayWindow): Promise<SheetRow[]> {
       date: b.created_at,
       order_id: b.order.id,
       order_no: b.order.order_no,
+      order_date: b.order.date,
       client_name: b.order.client_name,
       area: areasOf(b.order.stores.map((s) => s.location)),
       work: ["Make the bill", b.asked_note].filter(Boolean).join(". "),
       status: b.status === "CONFIRMED" ? "Bill made" : b.status === "CANCELLED" ? (b.return_reason ? "Sent back" : "Withdrawn") : "Bill requested",
       next: done ? null : b.status === "SUBMITTED" ? "Check the bill and confirm it" : b.status === "RETURNED" ? "Wait for the corrected bill" : "Make the bill",
-      since: latest([b.created_at, b.submitted_at])!,
       done_at: done ? (b.decided_at ?? b.updated_at) : null,
     };
   });
@@ -504,17 +482,20 @@ async function paymentRows(w: DayWindow): Promise<SheetRow[]> {
     date: p.created_at,
     order_id: p.order.id,
     order_no: p.order.order_no,
+    order_date: p.order.date,
     client_name: p.order.client_name,
     area: areasOf(p.order.stores.map((s) => s.location)),
     work: [p.request_no, p.purpose].filter(Boolean).join(": "),
     status: STATUS_LABELS[p.status],
     next: PAYMENT_NEXT[p.status] ?? null,
-    since: p.status_changed_at,
     done_at: ["CLOSED", "REJECTED", "CANCELLED"].includes(p.status) ? (p.closed_at ?? p.status_changed_at) : null,
   }));
 }
 
-/** Everything the system lists on a person's sheet, for every role they hold. Unfinished first, oldest on top. */
+/**
+ * Everything the system lists on a person's sheet, for every role they hold. Unfinished first, oldest
+ * on top. The Petty Cash and Inventory Executives have custom jobs alone (owner, 2027-01-02).
+ */
 export async function sheetRows(userId: number, roles: string[], w: DayWindow): Promise<SheetRow[]> {
   const has = (...any: string[]) => any.some((r) => roles.includes(r));
   const parts = await Promise.all([
@@ -532,31 +513,19 @@ export async function sheetRows(userId: number, roles: string[], w: DayWindow): 
 }
 
 // ---------------------------------------------------------------------------------------
-// Marks: completed and deleted on one's own sheet (owner, 2027-01-01)
+// Custom jobs taken off one's own sheet, and put back (owner, 2027-01-01 and 2027-01-02)
 // ---------------------------------------------------------------------------------------
 
 /**
- * Kinds of mark beside SHEET_KINDS. A job the Admin gave is never removed by the person it was given
- * to, only marked as taken off, so the Admin's list still counts it: one day's copy, or the repeating job.
- * The person's own remark on a copy is kept in the same row, so the Admin's remarks stay as written.
+ * Kinds of mark beside SHEET_KINDS: one day's copy, and the repeating job itself. A custom job is never
+ * removed by the person, only marked as taken off. So it can be put back whole, and whoever gave it
+ * still counts it. The person's own remark on a given copy is kept in the same row, so the giver's
+ * remarks stay as written. Marks once made on listed rows are still in the table and are not read.
  */
 export const GIVEN_MARK = "given";
 export const REPEAT_MARK = "repeat";
 
-type Marked = { done_at: Date | null; hidden_at: Date | null };
-
-/**
- * A listed row with the person's own marks on it. A mark holds for the step it was made in: once the
- * order, bill or payment moves on to a new one, the row comes back. Going back to an earlier step
- * does not bring it back, since that step began before the mark.
- */
-export function withMark(r: SheetRow, mark: Marked | undefined): SheetRow & { marked: boolean; hidden: boolean } {
-  const holds = (at: Date | null | undefined): at is Date => !!at && at >= r.since;
-  const done = !r.done_at && holds(mark?.done_at) ? mark!.done_at : null;
-  return { ...r, done_at: r.done_at ?? done, marked: !!done, hidden: holds(mark?.hidden_at) };
-}
-
-/** Marks these of the person's given jobs as taken off their sheet. */
+/** Marks these of the person's custom jobs as taken off their sheet. */
 export async function takeOff(tx: Prisma.TransactionClient, userId: number, kind: typeof GIVEN_MARK | typeof REPEAT_MARK, ids: number[]) {
   const hidden_at = new Date();
   await tx.daySheetRemark.createMany({ data: ids.map((ref_id) => ({ user_id: userId, kind, ref_id, remark: "", hidden_at })), skipDuplicates: true });
@@ -565,7 +534,19 @@ export async function takeOff(tx: Prisma.TransactionClient, userId: number, kind
   if (kind === GIVEN_MARK) await tx.daySheetEntry.updateMany({ where: { id: { in: ids }, remind_at: { not: null }, reminded_at: null }, data: { reminded_at: hidden_at } });
 }
 
-/** Which of these given jobs the person took off their sheet, and when. */
+/** Takes that back: the copies, and the repeating job when it was stopped with them. */
+export async function putBack(userId: number, entries: number[], repeating: number | null) {
+  const where = { user_id: userId, OR: [{ kind: GIVEN_MARK, ref_id: { in: entries } }, ...(repeating ? [{ kind: REPEAT_MARK, ref_id: repeating }] : [])] };
+  await prisma.$transaction([
+    prisma.daySheetRemark.updateMany({ where, data: { hidden_at: null } }),
+    // A row is kept only while it says something.
+    prisma.daySheetRemark.deleteMany({ where: { ...where, remark: "", done_at: null, hidden_at: null } }),
+    // A reminder still to come is heard again.
+    prisma.daySheetEntry.updateMany({ where: { id: { in: entries }, user_id: userId, remind_at: { gt: new Date() } }, data: { reminded_at: null } }),
+  ]);
+}
+
+/** Which of these custom jobs the person took off their sheet, and when. */
 export async function takenOff(kind: typeof GIVEN_MARK | typeof REPEAT_MARK, ids: number[]): Promise<Map<number, Date>> {
   if (!ids.length) return new Map();
   const marks = await prisma.daySheetRemark.findMany({ where: { kind, ref_id: { in: ids }, hidden_at: { not: null } }, select: { ref_id: true, hidden_at: true } });
@@ -716,7 +697,7 @@ export async function addMonthlyJobs(now = new Date(), only?: { id: number; sile
     const day = monthlyDue(j, today, holidays);
     return day ? [{ j, day }] : [];
   });
-  const stopped = await takenOff(REPEAT_MARK, due.filter(({ j }) => j.batch).map(({ j }) => j.id));
+  const stopped = await takenOff(REPEAT_MARK, due.map(({ j }) => j.id));
   let added = 0;
   for (const { j, day } of due) {
     if (stopped.has(j.id)) continue;

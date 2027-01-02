@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { ClientName } from "@/components/common/ClientName";
+import { useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Panel } from "./parts";
@@ -37,12 +38,16 @@ export function Rs({ v, strong, tone }: { v: number; strong?: boolean; tone?: "g
   );
 }
 /** The second line of a cell. */
-export const Sub = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cn("mt-0.5 text-[13px] text-muted-foreground", className)}>{children}</div>;
+export const Sub = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cn("mt-0.5 text-[13px] font-normal text-muted-foreground", className)}>{children}</div>;
+
+/** The order as the person reading opens it: a CSM's own page, the Accountant's billing page, or the admin's. */
+const ORDER_PAGE: Record<string, string> = { CSM: "/employee/orders/$id", ACCOUNTS: "/accountant/billing/$id" };
 
 export function OrderNo({ id, no, sub, of }: { id: number; no: string; sub?: ReactNode; of?: object }) {
+  const { user } = useAuth();
   return (
     <>
-      <Link to="/admin/orders/$id" params={{ id: String(id) }} className="whitespace-nowrap font-bold text-[#1557c4] underline-offset-4 hover:underline dark:text-[#7db1ff]">
+      <Link to={(ORDER_PAGE[user?.role ?? ""] ?? "/admin/orders/$id") as "/admin/orders/$id"} params={{ id: String(id) }} className="whitespace-nowrap font-bold text-[#1557c4] underline-offset-4 hover:underline dark:text-[#7db1ff]">
         {no}
       </Link>
       <BranchTag of={of} />

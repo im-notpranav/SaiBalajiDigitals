@@ -8,6 +8,7 @@ import { TopHeader } from "@/components/layout/TopHeader";
 import { CoveringBanner } from "@/components/csm/Leaves";
 import { OneBranchBanner } from "@/components/layout/BranchPicker";
 import { OldFyBanner } from "@/components/layout/FyPicker";
+import { NewVersion } from "@/components/layout/NewVersion";
 import { BrandLoader } from "@/components/brand/BrandLoader";
 import { PushBanner, PushBridge } from "@/components/notifications/PushAlerts";
 import { focusPage, useKeyboardNav } from "@/hooks/useKeyboardNav";
@@ -163,6 +164,7 @@ function PortalLayout() {
       <PushBridge />
       <LoadingLine />
       <KeyboardHelp />
+      <NewVersion />
       <div className={cn("flex min-w-0 flex-1 flex-col", full && "min-h-0")}>
         {!alone && <TopHeader />}
         {/* The window scrolls these pages, so main must not be a scroll box: one would stop

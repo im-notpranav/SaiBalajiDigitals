@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import {
   addWork,
+  closeRecce,
   createRecce,
   downloadFile,
   exportPdf,
@@ -17,6 +18,7 @@ import {
   recceOptions,
   removeRecce,
   removeWork,
+  reopenRecce,
   shareLink,
   submitRecce,
   updateRecce,
@@ -96,6 +98,9 @@ router.put("/:id/photos/:slot", authorize(...FIELD), rawUpload(MAX_PHOTO_BYTES, 
 router.get("/:id/photos/:shotId", getPhoto);
 router.post("/:id/submit", authorize(...FIELD), submitRecce);
 router.put("/:id/order", authorize("ADMIN", "CSM"), linkOrder);
+// No order will come from it (owner, 2027-01-02): its CSM or the Admin closes it, and can open it again.
+router.post("/:id/close", authorize("ADMIN", "CSM"), express.json(), closeRecce);
+router.post("/:id/reopen", authorize("ADMIN", "CSM"), reopenRecce);
 router.get("/:id/files/:kind", downloadFile);
 router.post("/:id/share-link/:kind", shareLink);
 

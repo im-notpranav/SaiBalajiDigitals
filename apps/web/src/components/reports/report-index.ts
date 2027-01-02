@@ -1,5 +1,5 @@
 import type { ReportTab } from "@/api/reports";
-import { Activity, Banknote, CalendarCheck2, ClipboardCheck, ClipboardList, Coins, FileCheck2, Gauge, Gift, HandCoins, HardHat, History, Library, Percent, Printer, ReceiptText, Recycle, Target, Timer, TrendingUp, Users, WalletCards } from "lucide-react";
+import { Activity, Banknote, CalendarCheck2, ClipboardCheck, ClipboardList, Coins, FileCheck2, FileClock, FileText, Gauge, Gift, HandCoins, HardHat, History, Library, Percent, Printer, ReceiptText, Recycle, Target, Timer, TrendingUp, Users, WalletCards } from "lucide-react";
 import type { IndexGroup, IndexItem } from "@/components/common/PageIndex";
 import type { RegisterTab } from "./search";
 
@@ -12,6 +12,8 @@ export const REGISTER_INDEX: Record<RegisterTab, Info> = {
   closed: { label: "Closed Orders", about: "Orders that are finished, and how each one closed.", icon: FileCheck2 },
   loss: { label: "Loss Orders", about: "Work nobody paid for: free, reprint, warranty, sample.", icon: Gift },
   receivables: { label: "Outstanding", about: "Bills clients have not fully paid, and how old they are.", icon: Banknote },
+  taxinvoices: { label: "Tax Invoice", about: "Every bill made, with its payment, 2nd invoice, PO and GRN.", icon: FileText },
+  papers: { label: "Pending 2nd Invoice & GRN", about: "Signed copies and goods receipt notes still to come, by CSM and age.", icon: FileClock },
   expenses: { label: "Expenses", about: "Money paid out on payment requests, and what is audited.", icon: WalletCards },
   profit: { label: "Profit & Loss", about: "What you earned on closed orders after every cost.", icon: TrendingUp, onlyYou: true },
   costs: { label: "Production Costs", about: "What each item costs to make, and the monthly costs.", icon: Coins, onlyYou: true },
@@ -23,7 +25,7 @@ export const REGISTER_INDEX: Record<RegisterTab, Info> = {
 
 export const REGISTER_GROUPS: { label: string; keys: RegisterTab[] }[] = [
   { label: "Orders", keys: ["orders", "unbilled", "closed", "loss"] },
-  { label: "Money", keys: ["receivables", "expenses", "profit", "costs"] },
+  { label: "Money", keys: ["receivables", "taxinvoices", "papers", "expenses", "profit", "costs"] },
   { label: "Production and people", keys: ["printing", "attendance", "targets", "review"] },
 ];
 

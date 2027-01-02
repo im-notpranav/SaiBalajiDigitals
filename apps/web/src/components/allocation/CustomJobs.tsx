@@ -122,9 +122,9 @@ export function CustomJobQueue() {
 export function MyCustomJobs() {
   const [asking, setAsking] = useState(false);
   const { data } = useQuery({ queryKey: ["my", "custom-jobs"], queryFn: fetchMyCustomJobs, refetchInterval: 120_000 });
-  // An approved one is in the job list. Those waiting stay here, and a refusal for a few days.
+  // Those waiting stay here; an answer stays a few days, with who gave it (owner, 2027-01-02).
   const recent = new Date(Date.now() - 3 * 86_400_000).toISOString();
-  const shown = (data?.requests ?? []).filter((r) => r.status === "PENDING" || (r.status === "REJECTED" && (r.decided_at ?? "") > recent));
+  const shown = (data?.requests ?? []).filter((r) => r.status === "PENDING" || (r.decided_at ?? "") > recent);
   return (
     <>
       <button
@@ -144,6 +144,7 @@ export function MyCustomJobs() {
               <span className="min-w-0">
                 <span className="block font-medium">{r.name}</span>
                 <span className="block text-xs text-muted-foreground"><MapPin className="mr-1 inline h-3 w-3" aria-hidden /><NameText>{r.area.name}</NameText> · {formatJobDates(r.work_date, r.work_date)}</span>
+                {r.status !== "PENDING" && r.decider && <span className="block text-xs text-muted-foreground">{r.status === "APPROVED" ? "Approved by" : r.sent_back ? "Sent back by" : "Not approved by"} {r.decider.name}{r.status === "APPROVED" && ". It is in My Work."}</span>}
                 {r.reject_reason && <span className="block text-xs text-destructive">Reason: {r.reject_reason}</span>}
               </span>
               <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", r.sent_back ? SENT_BACK.cls : STATUS[r.status][1])}>{r.sent_back ? SENT_BACK.label : STATUS[r.status][0]}</span>

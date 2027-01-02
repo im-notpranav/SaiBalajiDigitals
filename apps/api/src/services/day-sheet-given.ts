@@ -6,20 +6,33 @@ import { withAnyRole } from "../utils/roles";
 import { copyOf, dayWindow, GIVEN_MARK, holidaysFrom, istDay, monthlyDue, monthlyNext, REPEAT_MARK, reminderOn, repeatText, takenOff } from "./day-sheet";
 
 /**
- * Jobs the Admin gives (owner, 2027-01-01): one job to several people, or to everyone of some roles.
- * Each person has a copy on their own day sheet. The copies share `batch`, so the Admin sees who has
- * done theirs and can withdraw the lot. Someone who joins a role later is not given the old ones.
+ * Jobs the Admin gives (owner, 2027-01-01), and the Accountant (owner, 2027-01-02): one job to several
+ * people, or to everyone of some roles. Each person has a copy on their own day sheet. The copies share
+ * `batch`, so whoever gave it sees who has done theirs and can withdraw the lot. Someone who joins a
+ * role later is not given the old ones.
  */
 
-/** Roles that keep no day sheet of their own to tick: clients, and the view-only Operations Head. */
-const NO_SHEET: Role[] = ["CLIENT", "OPERATIONS_HEAD", "BRANCH_MANAGER"];
+/** Roles that keep no day sheet of their own to tick: clients, and the two who only look. */
+export const NO_SHEET: Role[] = ["CLIENT", "OPERATIONS_HEAD", "BRANCH_MANAGER"];
+
+/** Whom a role may give a job: these roles, or null for anyone. A role not named here gives none. */
+const GIVES_TO: Partial<Record<string, Role[] | null>> = { ADMIN: null, ACCOUNTS: ["CSM", "ACCOUNTS", "COST_CONTROL_MANAGER"] };
+export const givesTo = (role: string): Role[] | null => {
+  const to = GIVES_TO[role];
+  return to === undefined ? [] : to;
+};
+const ONLY_THESE = "You can give jobs to CSMs, Accountants and Cost Control only.";
 
 /**
  * Who may be given a job. In one branch, only the people who work there: the same rule their day
  * sheet rows are held to, so what an Admin gives in a branch is what they see and withdraw in it.
  */
-export const receivers = (branch: number | null): Prisma.UserWhereInput => ({
-  AND: [{ is_active: true, deleted_at: null, role: { notIn: NO_SHEET } }, branch === null ? {} : (branchWhere("DaySheetEntry", branch) as { user: Prisma.UserWhereInput }).user],
+export const receivers = (branch: number | null, only: Role[] | null): Prisma.UserWhereInput => ({
+  AND: [
+    { is_active: true, deleted_at: null, role: { notIn: NO_SHEET } },
+    only ? withAnyRole(only) : {},
+    branch === null ? {} : (branchWhere("DaySheetEntry", branch) as { user: Prisma.UserWhereInput }).user,
+  ],
 });
 
 export interface GivenJob {
@@ -35,16 +48,24 @@ export interface GivenJob {
 }
 
 /** Why nothing was given, in plain words. */
-export class GiveError extends Error {}
+export class GiveError extends Error {
+  constructor(message: string, readonly status: 400 | 403 = 400) {
+    super(message);
+  }
+}
 
 /** Gives a job to these people and to everyone active in these roles now, and tells each of them once. */
-export async function giveJob(giver: { id: number; name: string }, to: { user_ids: number[]; roles: Role[] }, branch: number | null, job: GivenJob, now = new Date()) {
+export async function giveJob(giver: { id: number; name: string; role: string }, to: { user_ids: number[]; roles: Role[] }, branch: number | null, job: GivenJob, now = new Date()) {
+  const only = givesTo(giver.role);
+  if (only && to.roles.some((r) => !only.includes(r))) throw new GiveError(ONLY_THESE, 403);
   const people = await prisma.user.findMany({
-    where: { AND: [receivers(branch), { OR: [{ id: { in: to.user_ids } }, ...(to.roles.length ? [withAnyRole(to.roles)] : [])] }] },
+    where: { AND: [receivers(branch, only), { OR: [{ id: { in: to.user_ids } }, ...(to.roles.length ? [withAnyRole(to.roles)] : [])] }] },
     select: { id: true },
   });
   const ids = people.map((p) => p.id);
-  if (to.user_ids.some((id) => !ids.includes(id))) throw new GiveError("Someone you picked is no longer active, or is not in this branch. Load the page again.");
+  const missing = to.user_ids.filter((id) => !ids.includes(id));
+  if (only && missing.length && (await prisma.user.count({ where: { id: { in: missing }, NOT: withAnyRole(only) } }))) throw new GiveError(ONLY_THESE, 403);
+  if (missing.length) throw new GiveError("Someone you picked is no longer active, or is not in this branch. Load the page again.");
   if (!ids.length) throw new GiveError(branch === null ? "Nobody active has that role." : "Nobody in this branch has that role.");
 
   const batch = randomUUID();
@@ -92,15 +113,16 @@ export interface GivenBatch {
 /** The latest batches listed, beside every one that still repeats for someone. */
 const LISTED = 50;
 
-/** What was given, newest first, with how far each person is. A branch sees its own people's. */
-export async function givenBatches(): Promise<GivenBatch[]> {
+/** What was given, by one person or by everyone, newest first, with how far each person is. A branch sees its own people's. */
+export async function givenBatches(by: number | null): Promise<GivenBatch[]> {
+  const mine = by === null ? {} : { given_by: by };
   const who = { user: { select: { id: true, name: true, role: true } }, giver: { select: { name: true } } } as const;
-  const repeating = await prisma.monthlyJob.findMany({ where: { batch: { not: null } }, select: { id: true, batch: true } });
+  const repeating = await prisma.monthlyJob.findMany({ where: { ...mine, batch: { not: null } }, select: { id: true, batch: true } });
   const stopped = await takenOff(REPEAT_MARK, repeating.map((j) => j.id));
   // One that everybody stopped is listed by its age, as a job of one day is.
   const running = [...new Set(repeating.filter((j) => !stopped.has(j.id)).map((j) => j.batch!))];
   const recent = await prisma.daySheetEntry.groupBy({
-    by: ["batch"], where: { batch: { not: null, notIn: running } }, _max: { created_at: true }, orderBy: { _max: { created_at: "desc" } }, take: LISTED,
+    by: ["batch"], where: { ...mine, batch: { not: null, notIn: running } }, _max: { created_at: true }, orderBy: { _max: { created_at: "desc" } }, take: LISTED,
   });
   const keys = [...running, ...recent.map((r) => r.batch!)];
   if (!keys.length) return [];
@@ -158,11 +180,12 @@ export async function givenBatches(): Promise<GivenBatch[]> {
     .sort((a, b) => b.given_at.getTime() - a.given_at.getTime());
 }
 
-/** Takes a batch back: the copies nobody finished go, and it stops repeating. Finished ones stay. */
-export async function withdrawBatch(batch: string) {
+/** Takes a batch back: the copies nobody finished go, and it stops repeating. Finished ones stay. `by`: only if this person gave it. */
+export async function withdrawBatch(batch: string, by: number | null) {
+  const mine = by === null ? {} : { given_by: by };
   const [jobs, copies] = await prisma.$transaction([
-    prisma.monthlyJob.deleteMany({ where: { batch } }),
-    prisma.daySheetEntry.deleteMany({ where: { batch, completed_at: null } }),
+    prisma.monthlyJob.deleteMany({ where: { ...mine, batch } }),
+    prisma.daySheetEntry.deleteMany({ where: { ...mine, batch, completed_at: null } }),
   ]);
   return { jobs: jobs.count, copies: copies.count };
 }

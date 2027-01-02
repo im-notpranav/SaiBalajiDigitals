@@ -33,7 +33,7 @@ describe("a query that fails", () => {
   it("answers 500 without the details", async () => {
     const log = quiet();
     const answers = [];
-    vi.spyOn(prisma.daySheetEntry, "deleteMany").mockImplementation(down);
+    vi.spyOn(prisma.daySheetEntry, "findFirst").mockImplementation(down);
     answers.push(await as(csm).delete("/api/day-sheets/1"));
     vi.spyOn(prisma.orderBlockException, "deleteMany").mockImplementation(down);
     answers.push(await as(csm).delete("/api/order-blocks/exceptions/1"));

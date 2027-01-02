@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { FinanceConflict } from "./finance-guard";
+import { itemBillable } from "./order-totals";
 import { billingFigures, billPayable, billTotal, EPSILON, stampBillingComplete } from "./order-billing";
 import { recomputeOrderStatus } from "./order-derive";
 
@@ -29,6 +30,43 @@ export function creditRoom(bill: Bill, live: Note[]) {
 export function creditTax(bill: Bill, room: { amount: number; tax: number }, amount: number): number {
   if (Math.abs(room.amount - amount) < EPSILON) return room.tax;
   return Math.min(room.tax, round2((Number(bill.tax_amount) * amount) / Number(bill.bill_amount)));
+}
+
+type NoteLines = { kind: string; status: string; invoice_id: number; lines: { order_item_id: number | null; amount: unknown }[] };
+
+/**
+ * The line items a bill covers, and what is left to credit of each, before tax (owner, 2027-01-02).
+ * A bill names the stores it is for. One that names none, as a bill in part may, can be for any line
+ * that is not in a store on another bill.
+ * A line lowered for good is lowered on every bill; one credited to be billed again is used up on
+ * this bill only, as the next bill charges for it afresh. That next bill cannot name the store while the
+ * first still covers part of it, so a bill without stores also offers what was credited to be billed again.
+ */
+export function creditLines<T extends { id: number; order_store_id: number | null }>(
+  order: { items: T[]; stores: { id: number; invoice_id: number | null }[]; invoices: { creditNotes: NoteLines[] }[] },
+  invoiceId: number,
+): (T & { billable: number; left: number })[] {
+  const own = new Set(order.stores.filter((s) => s.invoice_id === invoiceId).map((s) => s.id));
+  const elsewhere = new Set(order.stores.filter((s) => s.invoice_id != null && s.invoice_id !== invoiceId).map((s) => s.id));
+  const used = new Map<number, number>();
+  const again = new Map<number, number>();
+  const add = (to: Map<number, number>, lines: NoteLines["lines"]) => {
+    for (const l of lines) if (l.order_item_id) to.set(l.order_item_id, round2((to.get(l.order_item_id) ?? 0) + Number(l.amount)));
+  };
+  for (const n of order.invoices.flatMap((i) => i.creditNotes)) {
+    if (!(LIVE_CREDIT as readonly string[]).includes(n.status)) continue;
+    if (n.kind !== "REBILL" || n.invoice_id === invoiceId) add(used, n.lines);
+    else if (n.status === "ISSUED") add(again, n.lines);
+  }
+  const onAnother = (i: T) => i.order_store_id != null && elsewhere.has(i.order_store_id);
+  return order.items
+    .filter((i) => (own.size ? i.order_store_id != null && own.has(i.order_store_id) : !onAnother(i) || again.has(i.id)))
+    .map((i) => {
+      const billable = itemBillable(i);
+      const most = onAnother(i) ? Math.min(billable, again.get(i.id) ?? 0) : billable;
+      return { ...i, billable, left: round2(Math.max(0, most - (used.get(i.id) ?? 0))) };
+    })
+    .filter((i) => i.billable >= EPSILON);
 }
 
 /**

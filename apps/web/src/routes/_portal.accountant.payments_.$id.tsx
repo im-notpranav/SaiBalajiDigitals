@@ -14,6 +14,7 @@ import {
 } from "@/api/accounts";
 import { createFollowUp } from "@/api/orders";
 import { OrderPaymentClaims } from "@/components/billing/PaymentClaims";
+import { BillNumber } from "@/components/billing/BillNumber";
 import { OrderCreditNotes } from "@/components/billing/CreditNotes";
 import { receiptNote, ReceiptTick } from "@/components/billing/ReceiptTick";
 import { SendEmailDialog } from "@/components/common/SendEmailDialog";
@@ -105,7 +106,7 @@ function Body({ data }: { data: OrderPaymentPicture }) {
         ))}
       </div>
       <OrderPaymentClaims orderId={data.order.id} orderNo={data.order.order_no} />
-      <OrderCreditNotes orderId={data.order.id} orderNo={data.order.order_no} />
+      <OrderCreditNotes orderId={data.order.id} />
       {closed ? (
         <p className="surface-panel p-4 text-sm text-muted-foreground">This order is closed, so no payment can be added.</p>
       ) : f.short < 0.005 ? (
@@ -323,7 +324,7 @@ function Bills({ data, closed }: { data: OrderPaymentPicture; closed: boolean })
               {t.rows.map((b) => (
                 <tr key={b.id} className="border-b last:border-0">
                   <td className={TD}>
-                    <span className="font-medium">{b.invoice_no}</span>
+                    <BillNumber orderId={data.order.id} invoiceId={b.id} no={b.invoice_no} />
                     <span className="block text-xs text-muted-foreground">{day(b.billing_date)}</span>
                   </td>
                   <td className={cn(TD, "text-right tabular-nums")}>

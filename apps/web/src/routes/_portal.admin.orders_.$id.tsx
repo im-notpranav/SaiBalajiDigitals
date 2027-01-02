@@ -8,6 +8,7 @@ import { CancelOrderPanel } from "@/components/orders/CancelOrder";
 import { ReopenOrderButton } from "@/components/orders/ReopenOrder";
 import { OrderLinkedWork } from "@/components/orders/OrderLinkedWork";
 import { OrderExpensesPanel } from "@/components/orders/OrderExpenses";
+import { MaterialGiven } from "@/components/inventory/MaterialGiven";
 import { ForceCloseDialog } from "@/components/orders/ForceCloseDialog";
 import { fetchOrder, closeOrder } from "@/api/orders";
 import { Loader2, AlertOctagon, Lock, Pencil, Plus } from "lucide-react";
@@ -143,7 +144,8 @@ function OrderDetailAdmin() {
         related={
           <>
             <OrderClientPanel key={data.order.id} orderId={data.order.id} />
-            {user?.role === "ADMIN" && <OrderExpensesPanel orderId={data.order.id} />}
+            {user?.role === "ADMIN" && <OrderExpensesPanel orderId={data.order.id} of={data.order} />}
+            {user?.role === "ADMIN" && <MaterialGiven orderId={data.order.id} />}
             <OrderLinkedWork
               orderId={data.order.id}
               orderNo={data.order.order_no}

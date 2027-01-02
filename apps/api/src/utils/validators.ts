@@ -1,3 +1,4 @@
+import { realDay, shiftProblem } from "./attendance-timing";
 import { z } from "zod";
 import { validateCustomOrderNo } from "./order-sequence";
 import { indianMobile as tenDigitMobile } from "./validators-master";
@@ -228,6 +229,8 @@ export const invoiceSchema = z.object({
   billing_date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Billing date cannot be in the future"),
   /** The stores this bill covers, if any. Bills belong to the order: none need be named (D13). */
   store_ids: z.array(z.number().int().positive()).default([]),
+  /** The promotion the bill is for, for the Tax Invoice report (owner, 2027-01-02). */
+  promo_name: z.string().trim().max(150, "The promo name can be up to 150 letters.").nullish(),
 });
 
 export const editBillingSchema = z.object({
@@ -237,6 +240,8 @@ export const editBillingSchema = z.object({
   billing_date: z.coerce.date().refine((d) => d.getTime() <= Date.now() + 86400000, "Billing date cannot be in the future").optional(),
   /** Re-scoping which stores an invoice covers (none is fine). Only while it is unpaid. */
   store_ids: z.array(z.number().int().positive()).optional(),
+  /** Empty takes the name off. */
+  promo_name: z.string().trim().max(150, "The promo name can be up to 150 letters.").nullish(),
 });
 
 export const editPaymentSchema = z.object({
@@ -544,6 +549,13 @@ export const branchSchema = z
   .strict()
   .refine((b) => (b.office_lat === undefined) === (b.office_lng === undefined) && (b.office_lat == null) === (b.office_lng == null), "Give both parts of the office location.");
 
+/** A person's own office timing, whatever their role (owner, 2027-01-02), and the day it counts from: today when left out. Both empty: the timing of their role. */
+const ownTiming = { shift_in: z.string().nullable().optional(), shift_out: z.string().nullable().optional(), shift_from: realDay.nullish() };
+const checkOwnTiming = (v: { shift_in?: string | null; shift_out?: string | null }, ctx: z.RefinementCtx) => {
+  const message = !v.shift_in && !v.shift_out ? null : !v.shift_in || !v.shift_out ? "Give both times of the person's own timing, or none." : shiftProblem({ in: v.shift_in, out: v.shift_out });
+  if (message) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["shift_in"], message });
+};
+
 export const createUserSchema = z
   .object({
     name: z.string().min(1).max(100),
@@ -556,8 +568,10 @@ export const createUserSchema = z
     email: userEmail,
     csm_code: csmCodeValue.optional().nullable(),
     branch_id: branchId,
+    ...ownTiming,
   })
   .superRefine((v, ctx) => {
+    checkOwnTiming(v, ctx);
     if ((v.role === "CSM" || v.extra_roles?.includes("CSM")) && !v.csm_code) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["csm_code"], message: "Enter the CSM code" });
     }
@@ -582,7 +596,8 @@ export const updateUserSchema = z.object({
   /** Company employee code; null clears it, left out keeps it. */
   emp_code: empCode.optional().nullable(),
   branch_id: branchId,
-});
+  ...ownTiming,
+}).superRefine(checkOwnTiming);
 
 /** Admin-initiated password reset for another account. */
 export const resetPasswordSchema = z.object({

@@ -3,7 +3,7 @@ import type { DayStatus } from "./attendance";
 import type { ReportMail } from "./reports";
 
 /** The registers under Reports (owner, 2026-12-28). Profit & Loss and the costs answer the Super Admin only. */
-export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "targets" | "review" | "attendance" | "profit";
+export type RegisterName = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "targets" | "review" | "attendance" | "profit" | "taxinvoices" | "papers";
 
 export interface RegisterQuery {
   from?: string;
@@ -16,6 +16,12 @@ export interface RegisterQuery {
   month?: string;
   /** The owner's own formats (2026-12-30): one row an order, or every line and column. */
   view?: "simple" | "detailed";
+  /** CSM Targets alone: what its page is narrowed by. */
+  q?: string;
+  branch?: number;
+  basis?: string;
+  reached?: "yes" | "no";
+  decision?: string;
 }
 
 const qs = (q: RegisterQuery) => {
@@ -167,6 +173,10 @@ export type ProfitRow = OrderRow & {
   write_off: number;
   production: number;
   payments: number;
+  /** Purchase bills on the order, material given less what came back, petty cash spent (owner, 2027-01-02). */
+  purchases: number;
+  material: number;
+  petty: number;
   expected: number;
   expenses: number;
   /** Null while the cost of a line item is not known. */
@@ -181,6 +191,9 @@ export interface ProfitTotals {
   write_off: number;
   production: number;
   payments: number;
+  purchases: number;
+  material: number;
+  petty: number;
   expected: number;
   expenses: number;
   order_profit: number;
@@ -237,6 +250,13 @@ export interface Book {
   groups: { title: string; head: string; key: string | null; sums: string[]; /** Columns that no view has, and what `lines` counts there. */ cols?: BookCol[]; each?: string; rows: { name: string; lines: number; sums: number[] }[] }[];
   /** Outstanding only. */
   clients?: { name: string; short: string; person: string; phone: string; email: string }[];
+  /** Pending 2nd Invoice & GRN and the CSM Monthly Review: the heading of the owner's sheet. */
+  heading?: string;
+  /** Pending 2nd Invoice & GRN only: every bill behind its figures. */
+  bills?: Book["view"];
+  /** CSM Monthly Review only: what the meeting goes through, and what to print for it. */
+  points?: string[];
+  printouts?: string[];
   /** Expenses only. */
   banks?: { sno: number; name: string; account: string; bank: string; as_of: string | null; balance: number | null }[];
 }
@@ -247,8 +267,20 @@ export const fetchOrderLines = (id: number) => apiFetch<OrderLines>(`/reports/re
 
 export interface OrderProfit {
   row: ProfitRow;
-  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; /** `standard_used`: no production cost is typed, so the minimum rate stands in. */ cost: { rate: number; per_piece: boolean; cost: number; standard_used?: boolean } | null; own: boolean; usual: { rate: number; per_piece: boolean; standard_used?: boolean } | null }[];
+  lines: { id: number; media: string; qty: number; sft: number; income: number; kind: string; /** `standard_used`: no production cost is typed, so the minimum rate stands in. */ cost: { rate: number; per_piece: boolean; cost: number; standard_used?: boolean; /** The line costs this percent of its amount, not its rate. */ share?: number; /** Its item was given from stock and costs as material. */ from_stock?: boolean } | null; own: boolean; usual: { rate: number; per_piece: boolean; standard_used?: boolean } | null }[];
   payments: { id: number; to: string; what: string; purpose: string; amount: number; paid: boolean; on: string }[];
+  others: OtherCost[];
+}
+/** A purchase bill, material given or petty cash on an order. */
+export interface OtherCost {
+  key: string;
+  what: string;
+  detail: string;
+  amount: number;
+  on: string;
+  /** Of a purchase bill: the bill, and for the Admin the payment it may be counted twice with. */
+  bill_id?: number;
+  twice?: { kind: "petty" | "request"; who: string; on: string; amount: number };
 }
 /** The expenses box on an order. `cost` and `profit` come to the Super Admin only. */
 export interface OrderExpenses {
@@ -256,6 +288,11 @@ export interface OrderExpenses {
   by_expense: { what: string; amount: number }[];
   paid: number;
   expected: number;
+  others: (OtherCost & { label: string })[];
+  /** Stock items given to it that have no cost yet. */
+  unpriced: string[];
+  /** Everything spent: payments and the others. */
+  total: number;
   profit?: OrderProfit;
 }
 export const fetchOrderExpenses = (id: number) => apiFetch<OrderExpenses>(`/reports/order-expenses/${id}`);

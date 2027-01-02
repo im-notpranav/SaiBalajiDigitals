@@ -240,6 +240,8 @@ export function PaymentReviewQueue({
   /** Only requests paid out since the start of this month, as the "Paid this month" tile counts them. */
   const [paidMonth, setPaidMonth] = useState(linked.paidMonth);
   const [deciding, setDeciding] = useState<{ request: PaymentRequest; action: PaymentActionName } | null>(null);
+  /** Approving for Cost Control is done in the request's own window, where it can be paid at once. */
+  const decide = (d: { request: PaymentRequest; action: PaymentActionName }) => (d.action === "APPROVE" && d.request.status === "CCM_REVIEW" ? setOpenId(d.request.id) : setDeciding(d));
   const showInTable = (next: { status?: string; overdue?: boolean; paidMonth?: boolean }) => {
     setTab("all");
     setStatus(next.status ?? ALL);
@@ -462,7 +464,7 @@ export function PaymentReviewQueue({
                       )}
                     </div>
                     <NumberDiffers request={r} />
-                    {tab === "queue" && <RowActions request={r} onPick={setDeciding} className="mt-2" />}
+                    {tab === "queue" && <RowActions request={r} onPick={decide} className="mt-2" />}
                   </div>
                 ))}
               </div>
@@ -569,7 +571,7 @@ export function PaymentReviewQueue({
                       <TableCell className="whitespace-nowrap"><Waiting timer={statusTimers(r)[0]} /></TableCell>
                       {decides && (
                         <TableCell>
-                          <RowActions request={r} onPick={setDeciding} className="flex-nowrap justify-end" />
+                          <RowActions request={r} onPick={decide} className="flex-nowrap justify-end" />
                         </TableCell>
                       )}
                     </TableRow>

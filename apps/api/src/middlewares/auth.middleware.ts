@@ -160,7 +160,7 @@ const OPS_HEAD_WRITES: [method: string, path: RegExp][] = [
  * opened by its number: a link to another branch's order still opens. Shared lists and pages that
  * save what they load are left whole, or a branch's CSM could be saved as Hyderabad's.
  */
-const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests|payroll|my-pay|attendance-requests\/mine|attendance\/machine\/setup)(\/|$)/;
+const NOT_PICKED = /^\/api\/(auth|users\/(me|check)|notifications|nav|notes|chat|branches|banks|fy-archive|master-library|masters|machines\/setup|whatsapp|client-portal|holidays|upload-fixes|my-requests|payroll|my-pay|attendance-requests\/mine|attendance\/machine\/setup|inventory\/items)(\/|$)/;
 const LISTS_BY_POST = /^\/api\/orders\/export\/email$/;
 async function pickedBranch(req: Request): Promise<number | null> {
   const id = Number(req.headers["x-branch"]);

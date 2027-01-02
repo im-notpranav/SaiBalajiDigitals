@@ -1,66 +1,61 @@
 import { useState, type FormEvent } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { addEntry, addRepeating, giveJob, updateEntry, updateRepeating, type Entry, type Repeat, type RepeatingJob, type SheetPerson } from "@/api/daySheets";
+import { addEntry, addRepeating, fetchReceivers, giveJob, updateEntry, updateRepeating, type Entry, type Repeat, type RepeatingJob } from "@/api/daySheets";
 import { PickList } from "@/components/common/PickList";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useAuth } from "@/lib/auth-store";
 import { useBranchPick } from "@/lib/branch";
 import { roleLabel, ROLES } from "@/lib/constants";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
-import { DAY_RE, ordinal, shortDay, todayIst } from "./days";
+import { Chip } from "./Chip";
+import { DAY_RE, ordinal, shift, shortDay, todayIst } from "./days";
 
 const localInput = (iso: string | null) => (iso ? format(new Date(iso), "yyyy-MM-dd'T'HH:mm") : "");
-const REPEATS: { value: Repeat | "NONE"; label: string }[] = [
-  { value: "NONE", label: "Does not repeat" },
+/** When a job comes. Weekly is one day of the week, Chosen Days several; both are kept as WEEKLY. */
+type When = Exclude<Repeat, "CUSTOM"> | "ONCE" | "DAYS" | "EVERY";
+const WHENS: { value: When; label: string }[] = [
+  { value: "ONCE", label: "One Date" },
   { value: "DAILY", label: "Daily" },
   { value: "WEEKLY", label: "Weekly" },
+  { value: "DAYS", label: "Chosen Days" },
   { value: "MONTHLY", label: "Monthly" },
-  { value: "CUSTOM", label: "Every few days" },
+  { value: "EVERY", label: "Every Few Days" },
 ];
+const SAVED_AS: Record<When, Repeat | null> = { ONCE: null, DAILY: "DAILY", WEEKLY: "WEEKLY", DAYS: "WEEKLY", MONTHLY: "MONTHLY", EVERY: "CUSTOM" };
+const whenOf = (r: RepeatingJob): When => (r.repeat === "CUSTOM" ? "EVERY" : r.repeat === "WEEKLY" && r.weekdays.length > 1 ? "DAYS" : r.repeat);
+/** Whose groups an Accountant may give a job to (owner, 2027-01-02); the API holds them to it. */
+const ACCOUNTANT_GIVES = ["CSM", "ACCOUNTS", "COST_CONTROL_MANAGER"];
 const WEEKDAYS = [[1, "Mon", "Monday"], [2, "Tue", "Tuesday"], [3, "Wed", "Wednesday"], [4, "Thu", "Thursday"], [5, "Fri", "Friday"], [6, "Sat", "Saturday"], [0, "Sun", "Sunday"]] as const;
 const flip = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-/** Small buttons that stay pressed: days of the week, or roles. */
-function Chip({ on, label, onClick, children }: { on: boolean; label?: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      aria-label={label}
-      onClick={onClick}
-      className={cn("min-h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", on ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted")}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** What is being written: a job of one's own, one that repeats, or one the Admin gives to others. */
+/** What is being written: a job of one's own, one that repeats, or one the Admin or an Accountant gives to others. */
 export interface JobForm {
   entry?: Entry;
   repeating?: RepeatingJob;
   /** Starts as a repeating one. */
   repeat?: boolean;
-  /** The Admin gives it, to these people to begin with. */
+  /** It is given, to these people to begin with. */
   give?: number[];
 }
 
-export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobForm; people: SheetPerson[]; day: string; onClose: () => void; onSaved: () => void }) {
+export function JobDialog({ form, day, onClose, onSaved }: { form: JobForm; day: string; onClose: () => void; onSaved: () => void }) {
   const { entry, repeating } = form;
   const give = !!form.give;
   const from = entry ?? repeating;
+  const { user } = useAuth();
   const { branch } = useBranchPick();
+  const people = useQuery({ queryKey: ["day-sheets", "receivers", branch?.id ?? null], queryFn: fetchReceivers, enabled: give });
   const [to, setTo] = useState<number[]>(form.give ?? []);
   const [roles, setRoles] = useState<string[]>([]);
-  const [repeat, setRepeat] = useState<Repeat | "NONE">(repeating?.repeat ?? (form.repeat ? "DAILY" : "NONE"));
+  const [when, setWhen] = useState<When>(repeating ? whenOf(repeating) : form.repeat ? "DAILY" : "ONCE");
   const [weekdays, setWeekdays] = useState<number[]>(repeating?.weekdays ?? []);
   const [f, setF] = useState({
     note: from?.note ?? "",
@@ -69,18 +64,28 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
     area: from?.area ?? "",
     remarks: from?.remarks ?? "",
     remind_at: localInput(entry?.remind_at ?? null),
-    starts_on: repeating?.next_day ?? todayIst(),
+    starts_on: repeating?.next_day ?? (give || form.repeat ? todayIst() : day),
     time: repeating?.time ?? "09:00",
     every_days: String(repeating?.every_days ?? 2),
   });
   const put = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((c) => ({ ...c, [k]: e.target.value }));
-  const repeats = repeat !== "NONE";
+  const repeat = SAVED_AS[when];
+  const repeats = repeat !== null;
+  const choose = (next: When) => {
+    setWhen(next);
+    // Weekly begins with the day of the date picked, so that one press is enough.
+    if (next === "WEEKLY") setWeekdays((c) => (c.length === 1 ? c : [new Date(`${DAY_RE.test(f.starts_on) ? f.starts_on : todayIst()}T00:00:00Z`).getUTCDay()]));
+    // A job that repeats starts today or later.
+    if (next !== "ONCE" && f.starts_on < todayIst()) setF((c) => ({ ...c, starts_on: todayIst() }));
+  };
   const every = Number(f.every_days);
   // The day of the month a monthly job keeps; a short month shows its last day as the next one.
   const monthDay = Number((repeating?.repeat === "MONTHLY" && f.starts_on === repeating.next_day ? repeating.starts_on : f.starts_on).slice(8, 10));
 
-  const givable = people.filter((p) => p.can_be_given);
-  const roleCounts = ROLES.map((r) => ({ ...r, n: givable.filter((p) => p.roles.includes(r.value)).length })).filter((r) => r.n > 0);
+  const givable = people.data?.people ?? [];
+  const roleCounts = ROLES.filter((r) => user?.role === "ADMIN" || ACCOUNTANT_GIVES.includes(r.value))
+    .map((r) => ({ ...r, n: givable.filter((p) => p.roles.includes(r.value)).length }))
+    .filter((r) => r.n > 0);
   const receivers = givable.filter((p) => to.includes(p.id) || p.roles.some((r) => roles.includes(r))).length;
 
   const save = useMutation({
@@ -90,7 +95,7 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
       };
       const how = { repeat, weekdays: repeat === "WEEKLY" ? weekdays : [], every_days: repeat === "CUSTOM" ? every : null, time: f.time };
       if (give) {
-        const sent = await giveJob({ ...data, user_ids: to, roles, day: f.starts_on, ...(repeats ? how : { remind_at: f.remind_at ? new Date(f.remind_at).toISOString() : null }) });
+        const sent = await giveJob({ ...data, user_ids: to.filter((id) => givable.some((p) => p.id === id)), roles, day: f.starts_on, ...(repeats ? how : { remind_at: f.remind_at ? new Date(f.remind_at).toISOString() : null }) });
         return `Job given to ${sent.people} ${sent.people === 1 ? "person" : "people"}`;
       }
       if (repeats) {
@@ -102,8 +107,8 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
       }
       // Left out when unchanged, so an old reminder that has gone off does not block the edit.
       if (f.remind_at !== localInput(entry?.remind_at ?? null)) data.remind_at = f.remind_at ? new Date(f.remind_at).toISOString() : null;
-      await (entry ? updateEntry(entry.id, data) : addEntry({ ...data, day }));
-      return entry ? "Job saved" : "Job added to your day sheet";
+      await (entry ? updateEntry(entry.id, data) : addEntry({ ...data, day: f.starts_on }));
+      return entry ? "Job saved" : f.starts_on > todayIst() ? `Job added for ${shortDay(f.starts_on)}. It is under Coming Up until then` : "Job added to your day sheet";
     },
     onSuccess: (said) => {
       toast.success(said);
@@ -112,7 +117,7 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
     onError: (err) => toast.error(friendlyError(err, "Could not save it")),
   });
   const ready =
-    !!f.note.trim() && (!give || receivers > 0) && (repeat !== "WEEKLY" || weekdays.length > 0) && (repeat !== "CUSTOM" || (Number.isInteger(every) && every >= 2 && every <= 365));
+    !!f.note.trim() && (!give || receivers > 0) && (repeat !== "WEEKLY" || (when === "DAYS" ? weekdays.length > 0 : weekdays.length === 1)) && (!!entry || DAY_RE.test(f.starts_on)) && (repeat !== "CUSTOM" || (Number.isInteger(every) && every >= 2 && every <= 365));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (ready && !save.isPending) save.mutate();
@@ -124,7 +129,7 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
         <DialogHeader>
           <DialogTitle>{give ? "Give a job" : from ? (repeating ? "Edit repeating job" : "Edit job") : "Add a job"}</DialogTitle>
           <DialogDescription>
-            {give ? "It goes on the day sheet of everyone you pick, and each of them is told once." : entry ? "Change the job or its reminder." : repeats ? "It comes back on your day sheet, and you are reminded each time." : `It goes on the day sheet of ${shortDay(day)} and stays there until you complete it.`}
+            {give ? "It goes on the day sheet of everyone you pick, and each of them is told once." : entry ? "Change the job or its reminder." : repeats ? "It comes back on your day sheet, and you are reminded each time." : "It stays on your day sheet from its date until you complete it."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-3">
@@ -133,12 +138,12 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
               <div className="grid gap-1.5">
                 <span className="text-sm font-medium">Everyone who is</span>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Roles">
-                  {roleCounts.map((r) => <Chip key={r.value} on={roles.includes(r.value)} onClick={() => setRoles((c) => flip(c, r.value))}>{r.label} {r.n}</Chip>)}
+                  {roleCounts.map((r) => <Chip key={r.value} on={roles.includes(r.value)} onClick={() => setRoles((c) => flip(c, r.value))}>{r.label} ({r.n})</Chip>)}
                 </div>
                 <p className="text-xs text-muted-foreground">It goes to those who have the role now. Someone who joins it later does not get this job.</p>
               </div>
               <span className="text-sm font-medium">And these people</span>
-              <PickList label="People" value={to} onChange={setTo} options={givable.map((p) => ({ id: p.id, name: p.name, detail: roleLabel(p.role) }))} empty="Nobody can be given a job here." />
+              <PickList label="People" value={to} onChange={setTo} options={givable.map((p) => ({ id: p.id, name: p.name, detail: roleLabel(p.role) }))} empty={people.isLoading ? "Loading…" : people.error ? friendlyError(people.error, "Could not load the people") : "Nobody can be given a job here."} />
               {branch && <p className="text-xs text-muted-foreground">Only people who work in {branch.name} are listed. For the others, pick all branches at the top.</p>}
             </div>
           )}
@@ -147,23 +152,22 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
             <Textarea id="ds-note" value={f.note} onChange={put("note")} maxLength={2000} required autoFocus={!give} className="min-h-[70px]" placeholder="e.g. Call the store manager about the site visit" />
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="grid gap-1.5"><Label htmlFor="ds-order">Order No</Label><Input id="ds-order" value={f.order_no} onChange={put("order_no")} maxLength={60} /></div>
+            <div className="grid gap-1.5"><Label htmlFor="ds-order">Order No</Label><Input id="ds-order" placeholder="Not needed" value={f.order_no} onChange={put("order_no")} maxLength={60} /></div>
             <div className="grid gap-1.5"><Label htmlFor="ds-client">Client</Label><Input id="ds-client" value={f.client_name} onChange={put("client_name")} maxLength={200} /></div>
             <div className="grid gap-1.5"><Label htmlFor="ds-area">Area</Label><Input id="ds-area" value={f.area} onChange={put("area")} maxLength={200} /></div>
           </div>
           <div className="grid gap-1.5"><Label htmlFor="ds-remarks">Remarks</Label><Input id="ds-remarks" value={f.remarks} onChange={put("remarks")} maxLength={1000} /></div>
           {!entry && (
             <div className="grid gap-1.5">
-              <Label htmlFor="ds-repeat">Repeat</Label>
-              <Select value={repeat} onValueChange={(v) => setRepeat(v as Repeat | "NONE")}>
-                <SelectTrigger id="ds-repeat" className="sm:w-64"><SelectValue /></SelectTrigger>
-                <SelectContent>{REPEATS.filter((r) => !repeating || r.value !== "NONE").map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectContent>
-              </Select>
+              <span className="text-sm font-medium">When</span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="When">
+                {WHENS.filter((w) => !repeating || w.value !== "ONCE").map((w) => <Chip key={w.value} on={when === w.value} onClick={() => choose(w.value)}>{w.label}</Chip>)}
+              </div>
             </div>
           )}
           {repeat === "WEEKLY" && (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days of the week">
-              {WEEKDAYS.map(([n, short, full]) => <Chip key={n} on={weekdays.includes(n)} label={full} onClick={() => setWeekdays((c) => flip(c, n))}>{short}</Chip>)}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={when === "DAYS" ? "Days of the week" : "Day of the week"}>
+              {WEEKDAYS.map(([n, short, full]) => <Chip key={n} on={weekdays.includes(n)} label={full} onClick={() => setWeekdays((c) => (when === "DAYS" ? flip(c, n) : [n]))}>{short}</Chip>)}
             </div>
           )}
           {repeat === "CUSTOM" && (
@@ -172,16 +176,16 @@ export function JobDialog({ form, people, day, onClose, onSaved }: { form: JobFo
               <Input id="ds-every" type="number" min={2} max={365} step={1} required value={f.every_days} onChange={put("every_days")} className="w-28" />
             </div>
           )}
-          {(repeats || give) && (
+          {!entry && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid gap-1.5"><Label htmlFor="ds-first">{repeating ? "Next date *" : repeats ? "First date *" : "Date *"}</Label><Input id="ds-first" type="date" required min={todayIst()} value={f.starts_on} onChange={put("starts_on")} /></div>
+              <div className="grid gap-1.5"><Label htmlFor="ds-first">{repeating ? "Next date *" : repeats ? "First date *" : "Date *"}</Label><Input id="ds-first" type="date" required min={repeats || give ? todayIst() : undefined} max={shift(todayIst(), 365)} value={f.starts_on} onChange={put("starts_on")} /></div>
               {repeats && <div className="grid gap-1.5"><Label htmlFor="ds-time">Remind at *</Label><Input id="ds-time" type="time" required value={f.time} onChange={put("time")} /></div>}
             </div>
           )}
           {repeats ? (
             <p className="text-xs text-muted-foreground">
               {repeat === "DAILY" && "Every day except Sundays and public holidays. A day's job that is not completed stays on that day; the next day has a new one."}
-              {repeat === "WEEKLY" && "On these days every week, even on a holiday."}
+              {repeat === "WEEKLY" && "Every week, even on a holiday."}
               {repeat === "MONTHLY" && DAY_RE.test(f.starts_on) && `On the ${ordinal(monthDay)} of every month, even on a holiday. A month without that date uses its last day.`}
               {repeat === "CUSTOM" && "Counted from the first date, even on a holiday."}
             </p>

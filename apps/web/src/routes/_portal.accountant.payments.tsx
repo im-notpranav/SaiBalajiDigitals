@@ -13,6 +13,7 @@ import { ClientName } from "@/components/common/ClientName";
 import { useTableTools, TableSearch } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { ScrollTable, formatCurrency } from "@/components/dashboard/DashboardBits";
+import { BillTags } from "@/components/billing/BillTags";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { LinkRow } from "@/components/orders/LinkRow";
@@ -147,6 +148,7 @@ function PaymentUpdate() {
                       </Link>
                       <div className="text-[11px] text-muted-foreground">{format(new Date(r.date), "dd MMM yyyy")}</div>
                       {r.lines_installed === 0 && <div className="text-[11px] font-medium text-orange-600 dark:text-orange-400">Not installed yet</div>}
+                      <BillTags of={r} className="mt-1 flex-col" />
                     </td>
                     <td className="px-4 py-2.5 text-xs">
                       <ClientName name={r.client_name} person={r.cash_contact?.name} className={r.cash_contact ? "font-semibold" : undefined} />

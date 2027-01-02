@@ -5,6 +5,7 @@ import { KpiCard } from "@/components/kpi/KpiCard";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { rowOpen, useRowLink, type RowLinkTarget } from "@/hooks/useRowLink";
+import { isCentred } from "@/lib/centred";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -118,7 +119,8 @@ function filterOf<T extends Record<string, any>>(c: Column<T>, rows: T[]): Colum
 
 /**
  * A report table, with a search and a filter on every column. Long lists show the first `limit` rows with a "Show all" button; the
- * Excel export always has every row. Rows with a link open their order when clicked.
+ * Excel export always has every row. Rows with a link open their order when clicked. Serial numbers,
+ * order numbers, sizes, quantities and the like are centred and bold (owner, 2027-01-02).
  */
 export function DataTable<T extends Record<string, any>>({
   rows,
@@ -160,7 +162,7 @@ export function DataTable<T extends Record<string, any>>({
           <TableHeader>
             <TableRow className={tone === "blue" ? "bg-blue-600 hover:bg-blue-600 [&_button:not(.bg-primary)]:text-white [&_button:not(.bg-primary):hover]:bg-white/20" : "bg-muted/40 hover:bg-muted/40"}>
               {columns.map((c) => (
-                <TableHead key={c.key} className={cn("whitespace-nowrap text-xs", tone === "blue" && "font-semibold text-white", c.align === "right" && "text-right")}>
+                <TableHead key={c.key} className={cn("whitespace-nowrap text-xs", tone === "blue" && "font-semibold text-white first:bg-blue-600!", c.align === "right" && "text-right", isCentred(c.label) && "text-center")}>
                   {c.label}
                   {tools && t.filter(c.label)}
                 </TableHead>
@@ -176,7 +178,7 @@ export function DataTable<T extends Record<string, any>>({
                   {columns.map((c) => (
                     <TableCell
                       key={c.key}
-                      className={cn("text-sm", c.align === "right" && "whitespace-nowrap text-right tabular-nums", c.className)}
+                      className={cn("text-sm", c.align === "right" && "whitespace-nowrap text-right tabular-nums", c.className, isCentred(c.label) && "text-center font-bold")}
                     >
                       {c.render ? c.render(row) : (row[c.key] ?? "—")}
                     </TableCell>
@@ -205,7 +207,7 @@ export function BarList({
   color = "var(--color-primary)",
   empty = "Nothing in this range.",
 }: {
-  rows: { label: string; value: number; sub?: string; onClick?: () => void }[];
+  rows: { label: string; value: number; sub?: string; onClick?: () => void; /** The one whose lines are open. */ on?: boolean }[];
   format?: (v: number) => string;
   color?: string;
   empty?: string;
@@ -220,13 +222,14 @@ export function BarList({
           {...(r.onClick && {
             role: "button",
             tabIndex: 0,
+            "aria-pressed": !!r.on,
             onClick: r.onClick,
             onKeyDown: (e: KeyboardEvent) => {
               if (e.key !== "Enter" && e.key !== " ") return;
               e.preventDefault();
               r.onClick!();
             },
-            className: "-mx-1.5 cursor-pointer rounded-md px-1.5 py-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            className: cn("-mx-1.5 cursor-pointer rounded-md px-1.5 py-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", r.on && "bg-[#1d6ff2]/15"),
           })}
         >
           <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">

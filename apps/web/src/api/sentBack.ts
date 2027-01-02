@@ -22,13 +22,13 @@ export interface SentBackAsk {
   order_block: { client_name: string; reason: string };
   close_short: { order_id: number; reason: string };
   lump_sum: { client_name: string; csm_user_id: number | null; store_name: string; location: string; description: string; amount: number; po_number: string };
-  credit_note: { invoice_id: number; invoice_no: string; order_id: number; kind: CreditKind; amount: number; reason: string; can_rebill: boolean };
+  credit_note: { invoice_id: number; invoice_no: string; order_id: number; kind: CreditKind; amount: number; reason: string; can_rebill: boolean; lines: { order_item_id: number; amount: number }[]; /** How many were attached: they go along. */ files: number; note_no: string; issued_on: string; tax_amount: number };
   payment_claim: { claim_id: number; order_id: number };
   csm_day: { kind: "VISIT" | "NO_UNIFORM"; day: string; reason: string; client_name: string; area: string };
   csm_leave: { from: string; to: string; reason: string; urgent: boolean; cover_id: number | null };
   leave: { from: string; to: string; reason: string };
   /** `name`, with `user_id` or `number`, when it was asked for someone else. */
-  attendance: { kind: "TIMES" | "FULL_DAY" | "LEAVE"; day: string; to_day: string; in_time: string; out_time: string; reason: string; name: string | null; user_id: number | null; number: string | null };
+  attendance: { kind: "TIMES" | "FULL_DAY" | "LEAVE" | "LATE" | "EARLY"; day: string; to_day: string; in_time: string; out_time: string; reason: string; name: string | null; user_id: number | null; number: string | null };
   overtime: { start_time: string; end_time: string; remarks: string };
   custom_job: { name: string; area_name: string; work_details: string; work_date: string };
   chat_group: { name: string; members: { id: number; name: string }[]; auto_roles: string[] };

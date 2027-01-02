@@ -6,12 +6,14 @@ import { REDO_LABEL } from "../utils/order-redo";
 import { billingFigures, billPayable, EPSILON } from "../utils/order-billing";
 import { CLOSED_STATUSES } from "../utils/order-status";
 import { isConfirmedLoss, itemBillable, LOSS_REMARKS } from "../utils/order-totals";
+import { lineStories, NO_STORY } from "../utils/line-story";
 import { payeeName } from "../utils/payment-payees";
 import { prisma } from "../utils/prisma";
 import { redoUnbilled } from "../utils/redo";
 import { titleCase } from "../utils/title-case";
 import { istDay, round2, todayIst, type ReportRange } from "../utils/report-range";
 import { reviewBook, targetsBook } from "./csm-books";
+import { papersBook, taxInvoiceBook } from "./invoice-books";
 import { lineCosts } from "./profit";
 import { add, closedOn, closedOrders, closeKind, FREE_LABEL, type Register, type RegisterFilters, type RegisterOrder } from "./registers";
 
@@ -24,7 +26,7 @@ import { add, closedOn, closedOrders, closeKind, FREE_LABEL, type Register, type
  * Improved on the files: a bill's amount stands once, on its first line, so the column can be added up;
  * free work counts as nothing; and the ageing of a closed order stops on the day it closed.
  */
-export const BOOKS = ["orders", "unbilled", "receivables", "closed", "loss", "expenses", "printing", "targets", "review"] as const;
+export const BOOKS = ["orders", "unbilled", "receivables", "closed", "loss", "expenses", "printing", "targets", "review", "taxinvoices", "papers"] as const;
 export type BookName = (typeof BOOKS)[number];
 export const isBook = (name: string): name is BookName => (BOOKS as readonly string[]).includes(name);
 
@@ -331,17 +333,22 @@ async function lossBook(r: ReportRange, f: RegisterFilters, full: boolean): Prom
         });
       }
   }
+  // The line as first ordered, and who chose the reason (owner, 2027-01-02).
+  const stories = await lineStories(rows.map((x) => Number(x.line_id)));
+  rows.forEach((x) => Object.assign(x, stories.get(Number(x.line_id)) ?? NO_STORY));
+  const said = (key: string, head: string, w: number): Col => ({ key, head, kind: "text", w });
   const line = new Map(LINE_COLS.map((c) => [c.key, c]));
   const pick = (key: string, over: Partial<Col> = {}): Col => ({ ...line.get(key)!, ...over });
   const cost: Col[] = full ? [{ key: "cost", head: "Production Cost", kind: "money", w: 17, sum: true }] : [];
   const cols: Col[] = [
     pick("sno"), pick("date"), { key: "closed_on", head: "Closed On", kind: "day", w: 12 }, pick("client"), pick("store"), pick("location"), pick("order_no"), pick("media"), pick("width"), pick("height"), pick("qty"), pick("sft"), pick("rate"),
     pick("amount", { head: "Loss Amount" }), ...cost, { key: "kind", head: "Reason", kind: "text", w: 20 }, { key: "tag", head: "Free Work", kind: "text", w: 13 }, pick("csm"), pick("remark", { w: 32 }),
+    said("original", "Original Line", 34), said("again", "Printed Again As", 34), said("chosen_by", "Chosen By", 18), said("approved_by", "Approved By", 18),
   ];
   const empty = "No free work on an order closed in these dates.";
   const detailed: View = {
     cols, rows, bands: [], empty,
-    stack: [{ keys: ["order_no", "date", "sno"], w: 15 }, { keys: ["client", "csm"], w: 13 }, { keys: ["store", "location"], w: 12 }, { keys: ["media"], w: 12 }, { keys: ["width", "height", "qty"], w: 9 }, { keys: ["amount", "sft", "rate"], w: 13 }, ...(full ? [{ keys: ["cost"], w: 15 }] : []), { keys: ["kind", "tag", "remark"], w: 13 }, { keys: ["closed_on"], w: 14 }],
+    stack: [{ keys: ["order_no", "date", "sno"], w: 15 }, { keys: ["client", "csm"], w: 13 }, { keys: ["store", "location"], w: 12 }, { keys: ["media", "original", "again"], w: 15 }, { keys: ["width", "height", "qty"], w: 9 }, { keys: ["amount", "sft", "rate"], w: 13 }, ...(full ? [{ keys: ["cost"], w: 15 }] : []), { keys: ["kind", "tag", "remark"], w: 13 }, { keys: ["chosen_by", "approved_by", "closed_on"], w: 14 }],
   };
   const reasons = new Map<number, Row>();
   for (const o of orders) {
@@ -362,7 +369,7 @@ async function lossBook(r: ReportRange, f: RegisterFilters, full: boolean): Prom
       { label: "Part Free", value: simple.rows.length - fully.length, kind: "num", note: "orders" },
       ...(full ? [{ label: "Production Cost", value: add(rows, (x) => Number(x.cost ?? 0)), kind: "money" as const, note: missing ? `${missing} lines have no cost typed` : "only you see this" }] : []),
     ],
-    groups: [groupBy("By Reason", "Reason", detailed, "kind", ["amount", "sft", ...(full ? ["cost"] : [])]), groupBy("By CSM", "CSM Name", detailed, "csm", ["amount"]), groupBy("By Client", "Client Name", detailed, "client", ["amount"])],
+    groups: [groupBy("By Reason", "Reason", detailed, "kind", ["amount", "sft", ...(full ? ["cost"] : [])]), groupBy("By CSM", "CSM Name", detailed, "csm", ["amount"]), groupBy("By Media", "Media", detailed, "media", ["amount", "sft"]), groupBy("By Client", "Client Name", detailed, "client", ["amount"])],
   };
 }
 
@@ -558,6 +565,8 @@ async function printingBook(r: ReportRange, f: RegisterFilters, viewer: { id: nu
 export function buildBook(name: BookName, made: Register | null, r: ReportRange | null, f: RegisterFilters, viewer: { id: number; role: string }, sees: { cost: boolean; banks: boolean }, month = ""): Promise<Book> {
   if (name === "targets") return targetsBook(r!, f);
   if (name === "review") return reviewBook(month, f);
+  if (name === "taxinvoices") return taxInvoiceBook(r!, f);
+  if (name === "papers") return papersBook(f);
   if (name === "orders") return ordersBook(made!);
   if (name === "unbilled") return pendingBook(made!);
   if (name === "receivables") return outstandingBook(made!);

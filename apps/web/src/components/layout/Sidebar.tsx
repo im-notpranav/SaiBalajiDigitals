@@ -39,6 +39,8 @@ import {
   Eye,
   Settings,
   Boxes,
+  Package,
+  PackageOpen,
   Upload,
   HardHat,
   Hammer,
@@ -126,6 +128,10 @@ const DAY_SHEET: NavItem = { to: "/day-sheet", label: "Day Sheet", icon: Noteboo
 const MY_ATTENDANCE: NavItem = { to: "/my-attendance", label: "My Attendance", icon: UserCheck };
 /** Payroll (owner, 2026-12-30). Everyone has My Pay; the Operations Head does not see other people's. */
 const PAYROLL: NavItem = { to: "/payroll", label: "Payroll", icon: Banknote };
+/** Every petty cash box (owner, 2027-01-02). Its keeper has /petty/dashboard instead. */
+const PETTY_CASH: NavItem = { to: "/petty-cash", label: "Petty Cash", icon: Wallet };
+/** Stock and purchases, to look at; the Admin also sets what an item costs. Its keeper has /inventory instead. */
+const STOCK: NavItem = { to: "/stock", label: "Stock And Purchases", icon: Package };
 const MY_PAY: NavItem = { to: "/my-pay", label: "My Pay", icon: IndianRupee };
 
 /** The person's own things, the last group of every staff menu. */
@@ -327,6 +333,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     { to: "/accountant/completed", label: "Completed", icon: CheckCircle2 },
     { to: "/accountant/reports", label: "Financial Reports", icon: FileBarChart2 },
     PAYROLL,
+    ...inGroup("Money", [PETTY_CASH, STOCK]),
     ...officeDesk(),
   ],
   PRODUCTION_MANAGER: [
@@ -353,6 +360,8 @@ const NAV: Record<UserRole, NavItem[]> = {
       { to: "/cost-control/requests/completed", label: "Completed", icon: CheckCircle2 },
       { to: "/cost-control/requests/rejected", label: "Rejected", icon: X },
       { to: "/cost-control/cards", label: "Credit Cards", icon: CreditCard },
+      PETTY_CASH,
+      STOCK,
       BANK_DETAILS,
     ]),
     ...inGroup("Team", [
@@ -469,6 +478,8 @@ const NAV: Record<UserRole, NavItem[]> = {
   ],
   INVENTORY_EXECUTIVE: [
     { to: "/inventory/dashboard", label: "Stock", icon: Boxes },
+    { to: "/inventory/give", label: "Give Material", icon: PackageOpen },
+    { to: "/inventory/purchases", label: "Purchases", icon: ReceiptText },
     PENDING_TASKS,
     ...officeDesk(),
   ],
@@ -485,7 +496,7 @@ const NAV: Record<UserRole, NavItem[]> = {
     ...ADMIN_TEAM,
     ...inGroup("Team", [MY_ATTENDANCE, MY_PAY]),
     ...ADMIN_MONEY,
-    ...inGroup("Money", [PAYROLL]),
+    ...inGroup("Money", [PETTY_CASH, STOCK, PAYROLL]),
     // Users, client logins, field staff, vehicles, credit cards and bulk import are tabs of
     // Master Library (owner, 2026-12-27).
     ...inGroup("Setup", [
@@ -722,7 +733,7 @@ function SidebarBody({
     onNavigate?.();
   };
   // Ctrl+K (Cmd+K on a Mac) jumps to the search box. Both copies of the menu are mounted, so only
-  // the one on screen answers.
+  // the one on screen answers. Alt+Q does the same with the left hand (hooks/useShortcuts.ts).
   useEffect(() => {
     if (!searchable) return;
     const onKey = (e: KeyboardEvent) => {
@@ -823,6 +834,7 @@ function SidebarBody({
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <input
             ref={searchRef}
+            data-key="menu-search"
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -840,7 +852,7 @@ function SidebarBody({
             }}
             placeholder="Search menu"
             aria-label="Search pages, tabs and actions"
-            className="h-10 w-full rounded-xl border bg-background pl-9 pr-14 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
+            className="h-10 w-full rounded-xl border bg-background pl-9 pr-16 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
             <button
@@ -852,9 +864,11 @@ function SidebarBody({
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           ) : (
-            <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border bg-muted px-1.5 font-mono text-[10px] text-muted-foreground lg:block">
-              Ctrl K
-            </kbd>
+            // One under the other: side by side they would cover the words in the box.
+            <span aria-hidden className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 flex-col gap-0.5 text-center font-mono text-[10px] leading-[15px] text-muted-foreground lg:flex">
+              <kbd className="rounded border bg-muted px-1.5">Alt Q</kbd>
+              <kbd className="rounded border bg-muted px-1.5">Ctrl K</kbd>
+            </span>
           )}
         </div>
         {/* A client has this on their Profile page only. */}

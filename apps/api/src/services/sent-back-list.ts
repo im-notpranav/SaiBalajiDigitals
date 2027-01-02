@@ -142,10 +142,10 @@ export async function askedFor(r: Pick<ApprovalReturn, "source" | "ref_id" | "us
       };
     }
     case "credit_note": {
-      const n = await prisma.creditNote.findUnique({ where, include: { invoice: { select: { id: true, invoice_no: true, order: { select: { ...orderPick.select, status: true } } } } } });
+      const n = await prisma.creditNote.findUnique({ where, include: { lines: { select: { order_item_id: true, media: true, amount: true }, orderBy: { id: "asc" } }, _count: { select: { files: true } }, invoice: { select: { id: true, invoice_no: true, order: { select: { ...orderPick.select, status: true } } } } } });
       return n && {
-        label: LABEL.credit_note, ...ofOrder(n.invoice.order), asked: words(`Bill ${n.invoice.invoice_no}`, `${inr(n.amount)} before tax`, n.kind === "REBILL" ? "the work is billed again" : "the bill is lowered for good", n.reason),
-        ask: live(n.invoice.order) ? { invoice_id: n.invoice_id, invoice_no: n.invoice.invoice_no, order_id: n.invoice.order.id, kind: n.kind, amount: num(n.amount), reason: n.reason, can_rebill: n.invoice.order.status !== "Completed" } : null,
+        label: LABEL.credit_note, ...ofOrder(n.invoice.order), asked: words(`Bill ${n.invoice.invoice_no}`, `${inr(n.amount)} before tax`, n.lines.length ? `for ${n.lines.map((l) => `${l.media} ${inr(l.amount)}`).join(", ")}` : "a lump sum", n.kind === "REBILL" ? "the work is billed again" : "the bill is lowered for good", n.reason),
+        ask: live(n.invoice.order) ? { invoice_id: n.invoice_id, invoice_no: n.invoice.invoice_no, order_id: n.invoice.order.id, kind: n.kind, amount: num(n.amount), reason: n.reason, can_rebill: n.invoice.order.status !== "Completed", lines: n.lines.flatMap((l) => (l.order_item_id ? [{ order_item_id: l.order_item_id, amount: num(l.amount) }] : [])), files: n._count.files, note_no: n.note_no ?? "", issued_on: n.issued_on ? dayKey(n.issued_on) : "", tax_amount: num(n.tax_amount) } : null,
       };
     }
     case "payment_claim": {

@@ -13,7 +13,8 @@ import {
   getFollowUps,
   createFollowUp,
 } from "@/api/orders";
-import { BillFileButton, BillRequestDialog, useBillRequests, useRemindCsms } from "@/components/billing/BillRequests";
+import { BillNumber } from "@/components/billing/BillNumber";
+import { BillFileButton, BillRequestDialog, PROMO_MAX, useBillRequests, useRemindCsms } from "@/components/billing/BillRequests";
 import { BillTaxField, useBillTax } from "@/components/billing/BillTax";
 import { OrderDetailsButton } from "@/components/billing/OrderDetailsSheet";
 import { Button } from "@/components/ui/button";
@@ -53,6 +54,7 @@ function OrderDetailAccountant() {
   const [billAmount, setBillAmount] = useState("");
   const newTax = useBillTax(billAmount);
   const [billingDate, setBillingDate] = useState(format(new Date(), "yyyy-MM-dd"));
+  const [promo, setPromo] = useState("");
   const [selectedStores, setSelectedStores] = useState<number[]>([]);
   /** A partial bill names no store: only an amount, taken off what is left (2026-12-20). */
   const [partial, setPartial] = useState(false);
@@ -64,6 +66,7 @@ function OrderDetailAccountant() {
   const [editBillAmount, setEditBillAmount] = useState("");
   const editTax = useBillTax(editBillAmount);
   const [editBillingDate, setEditBillingDate] = useState("");
+  const [editPromo, setEditPromo] = useState("");
 
   const [followUpNote, setFollowUpNote] = useState("");
 
@@ -175,11 +178,13 @@ function OrderDetailAccountant() {
         tax_amount: Number(newTax.tax || 0),
         billing_date: billingDate,
         store_ids: partial ? [] : selectedStores,
+        promo_name: promo.trim() || null,
       });
       refetchAll();
       setPartial(false);
       setInvoiceNo("");
       setBillAmount("");
+      setPromo("");
       newTax.use18();
       setSelectedStores([]);
       toast.success(`Invoice raised on ${order.order_no}`);
@@ -197,6 +202,7 @@ function OrderDetailAccountant() {
     setEditBillAmount(String(inv.bill_amount ?? ""));
     editTax.load(Number(inv.tax_amount ?? 0), String(inv.bill_amount ?? ""));
     setEditBillingDate(inv.billing_date ? format(new Date(inv.billing_date), "yyyy-MM-dd") : "");
+    setEditPromo(inv.promo_name ?? "");
     setEditingBillingId(inv.id);
   };
 
@@ -208,6 +214,7 @@ function OrderDetailAccountant() {
     if (Number(editTax.tax || 0) !== Number(inv.tax_amount ?? 0)) payload.tax_amount = Number(editTax.tax || 0);
     const prevDate = inv.billing_date ? format(new Date(inv.billing_date), "yyyy-MM-dd") : "";
     if (editBillingDate && editBillingDate !== prevDate) payload.billing_date = editBillingDate;
+    if (editPromo.trim() !== (inv.promo_name ?? "")) payload.promo_name = editPromo.trim() || null;
     if (Object.keys(payload).length === 0) return toast.info("No changes to save.");
     editBillingMutation.mutate({ invoiceId: inv.id, payload });
   };
@@ -386,6 +393,10 @@ function OrderDetailAccountant() {
                       onChange={(e) => setBillingDate(e.target.value)} required
                     />
                   </div>
+                  <div className="w-full flex-1 space-y-2">
+                    <label className="text-sm font-medium">Promo Name <span className="font-normal text-muted-foreground">(Optional)</span></label>
+                    <Input aria-label="Promo Name" value={promo} maxLength={PROMO_MAX} onChange={(e) => setPromo(e.target.value)} />
+                  </div>
                   <div className="flex h-10 items-center gap-2 whitespace-nowrap text-sm">
                     <span className="text-muted-foreground">Total</span>
                     <span className="font-semibold tabular-nums">{inr(invoiceTotal({ bill_amount: billAmount || 0, tax_amount: newTax.tax || 0 }))}</span>
@@ -407,7 +418,7 @@ function OrderDetailAccountant() {
                   <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <h3 className="flex items-center gap-2 text-sm font-semibold">
-                        <Receipt className="h-4 w-4 text-primary" /> Invoice {inv.invoice_no}
+                        <Receipt className="h-4 w-4 text-primary" /> Invoice <BillNumber orderId={order.id} invoiceId={inv.id} no={inv.invoice_no} className="font-semibold" />
                         {paid && (
                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${paidInFull ? "bg-success/15 text-success" : "bg-warning/15 text-amber-600"}`}>
                             {paidInFull ? "Paid in full" : "Part paid"}
@@ -435,6 +446,8 @@ function OrderDetailAccountant() {
                     <div>Date: <span className="font-medium text-foreground">{inv.billing_date ? format(new Date(inv.billing_date), "MMM d, yyyy") : "—"}</span></div>
                     <div>Received: <span className="font-medium text-foreground">{paid ? inr(inv.amount_received) : "—"}</span></div>
                     <div>Paid on: <span className="font-medium text-foreground">{inv.payment_received_at ? format(new Date(inv.payment_received_at), "MMM d, yyyy") : "—"}</span></div>
+                    {inv.promo_name && <div>Promo name: <span className="font-medium text-foreground">{inv.promo_name}</span></div>}
+                    {inv.made_by_name && <div>Made by: <span className="font-medium text-foreground">{inv.made_by_name}</span></div>}
                   </div>
 
                   {/* Edit billing */}
@@ -460,6 +473,10 @@ function OrderDetailAccountant() {
                         <div className="w-full flex-1 space-y-1">
                           <label className="text-xs font-medium">Billing Date</label>
                           <Input aria-label="Billing Date" type="date" value={editBillingDate} max={format(new Date(), "yyyy-MM-dd")} onChange={(e) => setEditBillingDate(e.target.value)} />
+                        </div>
+                        <div className="w-full flex-1 space-y-1">
+                          <label className="text-xs font-medium">Promo Name</label>
+                          <Input aria-label="Promo Name" value={editPromo} maxLength={PROMO_MAX} onChange={(e) => setEditPromo(e.target.value)} />
                         </div>
                         <Button type="submit" disabled={editBillingMutation.isPending} className="h-10 w-full sm:w-auto">
                           {editBillingMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Save"}

@@ -8,6 +8,8 @@ export interface Machine {
   branch_id: number | null;
   is_active: boolean;
   sort_order: number;
+  /** Its line items are material given from stock, hidden from CSMs. */
+  is_outward?: boolean;
   operator_count?: number;
   media_count?: number;
 }
@@ -68,7 +70,7 @@ export const createMachine = (data: { name: string; branch_id?: number }) => api
 /** The machines work of a branch may go to. An order without one takes any. */
 export const machinesOfBranch = (machines: Machine[], branch: number | null | undefined) =>
   branch == null ? machines : machines.filter((m) => m.branch_id === branch);
-export const updateMachine = (id: number, data: { name?: string; is_active?: boolean; sort_order?: number }) =>
+export const updateMachine = (id: number, data: { name?: string; is_active?: boolean; sort_order?: number; is_outward?: boolean }) =>
   apiFetch<{ machine: Machine }>(`/machines/${id}`, { method: "PATCH", data });
 export const setMediaMachines = (mediaId: number, machine_ids: number[]) =>
   apiFetch(`/machines/media/${mediaId}`, { method: "PUT", data: { machine_ids } });

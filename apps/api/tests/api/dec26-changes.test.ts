@@ -92,12 +92,12 @@ describe("monthly work", () => {
     expect(sheet.monthly[0].next_day > today).toBe(true);
     await as(csm2).delete(`/api/day-sheets/${entry.id}`).expect(200);
     await addMonthlyJobs();
-    expect(await prisma.daySheetEntry.count({ where: { monthly_id: monthly.id } })).toBe(0);
+    expect((await as(csm2).get("/api/day-sheets").expect(200)).body.entries.some((e: any) => e.monthly_id === monthly.id)).toBe(false);
 
     // The next month's: added on its day, waiting for its reminder, once however often it runs.
     const next = new Date(`${sheet.monthly[0].next_day}T00:00:00+05:30`);
     await Promise.all([addMonthlyJobs(next), addMonthlyJobs(next)]);
-    const rows = await prisma.daySheetEntry.findMany({ where: { monthly_id: monthly.id } });
+    const rows = await prisma.daySheetEntry.findMany({ where: { monthly_id: monthly.id, id: { not: entry.id } } });
     expect(rows).toHaveLength(1);
     expect(rows[0]!.remind_at).not.toBeNull();
     expect(rows[0]!.reminded_at).toBeNull();

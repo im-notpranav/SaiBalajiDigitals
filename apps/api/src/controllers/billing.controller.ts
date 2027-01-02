@@ -11,6 +11,7 @@ import { businessDaysBetween } from "../utils/order-stage";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { isClosed, NOT_CANCELLED } from "../utils/order-status";
 import { creditDaysOf, isNoBill } from "../utils/cash-bill";
+import { billTags, TAG_FIELDS, type BillTags } from "../utils/bill-tags";
 import { cashContactsFor, notBilledNames, unbilledCashOrders, type CashContact } from "../utils/cash-customer";
 import { serializeDecimals } from "../utils/serialize";
 import { notifyUser } from "../services/notifications.service";
@@ -344,7 +345,13 @@ export const overdueInFy = (bills: OverdueBill[], fy: Fy | null | undefined): Ov
 /** GET /api/billing/overdue — the bills, their total, and a per-client summary. */
 export const getOverdueBills = async (req: Request, res: Response) => {
   try {
-    const bills = overdueInFy(await overdueBills(), req.fy);
+    const due = overdueInFy(await overdueBills(), req.fy);
+    const orders = await prisma.order.findMany({
+      where: { id: { in: [...new Set(due.map((b) => b.order_id))] } },
+      select: { id: true, status: true, cancelled_at: true, items: true, adjustments: { where: { status: "Approved" } }, invoices: { select: TAG_FIELDS } },
+    });
+    const tags = new Map(orders.map((o) => [o.id, billTags(o)]));
+    const bills = due.map((b) => ({ ...b, bill_tags: tags.get(b.order_id) ?? null }));
     const byClient = new Map<string, { client_name: string; bills: number; outstanding: number; oldest_days: number }>();
     for (const b of bills) {
       const c = byClient.get(b.client_name) ?? { client_name: b.client_name, bills: 0, outstanding: 0, oldest_days: 0 };
@@ -432,6 +439,7 @@ export interface ToBillRow {
   reminded_at: string | null;
   /** When the client asked for this bill from their portal. */
   client_asked_at: string | null;
+  bill_tags: BillTags | null;
 }
 
 /** The orders whose bills this CSM may ask for: their own, and those of clients they look after or back up. */
@@ -461,7 +469,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       items: true,
       adjustments: { where: { status: "Approved" } },
       stores: { select: { id: true, installed_at: true, invoice_id: true } },
-      invoices: { select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true, created_at: true } },
+      invoices: { select: { ...TAG_FIELDS, amount_received: true, created_at: true } },
       creator: { select: { is_active: true } },
       billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] } }, select: { id: true, created_at: true }, take: 1 },
     },
@@ -508,6 +516,7 @@ export async function toBillRows(fy: Fy | null | undefined, now = new Date(), on
       requested_at: o.billRequests[0]?.created_at.toISOString() ?? null,
       reminded_at: o.invoice_reminded_at?.toISOString() ?? null,
       client_asked_at: liveClientAsk(o)?.toISOString() ?? null,
+      bill_tags: billTags(o),
     });
   }
   return rows.sort((a, b) => b.waiting_since.localeCompare(a.waiting_since) || b.id - a.id);
@@ -559,6 +568,8 @@ export interface BillRow {
   grn_needed: boolean;
   grn_no: string | null;
   grn_received_on: string | null;
+  /** What is still to bill on its order, and the bills whose second copy is out (owner, 2027-01-02). */
+  bill_tags?: BillTags | null;
 }
 
 const BILL_VIEWS = ["collect", "overdue", "paid", "all"] as const;
@@ -689,7 +700,14 @@ export const getBills = async (req: Request, res: Response) => {
       bills = bills.sort((a, b) => (b.paid_at ?? "").localeCompare(a.paid_at ?? ""));
     }
     const outstanding = Math.round(all.filter(isOpen).reduce((s, b) => s + b.outstanding, 0) * 100) / 100;
-    return res.json({ view, counts, outstanding, bills: bills.slice(0, 500), more: Math.max(0, bills.length - 500) });
+    const shown = bills.slice(0, 500);
+    // One read for the orders of the bills shown.
+    const orders = await prisma.order.findMany({
+      where: { id: { in: [...new Set(shown.map((b) => b.order_id))] } },
+      select: { id: true, status: true, cancelled_at: true, items: true, adjustments: { where: { status: "Approved" } }, invoices: { select: TAG_FIELDS, orderBy: { id: "asc" } } },
+    });
+    const tags = new Map(orders.map((o) => [o.id, billTags(o)]));
+    return res.json({ view, counts, outstanding, bills: shown.map((b) => ({ ...b, bill_tags: tags.get(b.order_id) ?? null })), more: Math.max(0, bills.length - 500) });
   } catch (err) {
     return fail(res, err, "getBills");
   }

@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Maximize2, Minimize2, PictureInPicture2 } from "lucide-react";
 import { ChatPage } from "@/components/chat/ChatPage";
+import { BackRefresh } from "@/components/layout/BackRefresh";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-store";
-import { lastWork, openChatDock } from "@/lib/chat-dock";
+import { lastWork, openChatDock, useRoomForDock } from "@/lib/chat-dock";
 
 const idIn = (v: unknown) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
 
@@ -23,6 +24,7 @@ export const Route = createFileRoute("/_portal/chat")({
     const { room, msg, new: creating, full } = Route.useSearch();
     const navigate = Route.useNavigate();
     const user = useAuth().user;
+    const wide = useRoomForDock();
     return (
       <ChatPage
         room={room}
@@ -33,6 +35,8 @@ export const Route = createFileRoute("/_portal/chat")({
         onCreate={(what) => navigate({ search: { room, new: what, full }, replace: true })}
         tools={
           <>
+            {/* Over the whole window the top bar, which has these two, is away. */}
+            {full && wide && user && <BackRefresh role={user.role} tight={false} />}
             <Button
               variant="ghost"
               size="icon"

@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   acceptExpense,
   allowOneMore,
+  approveAndPay,
   blockedUsers,
   createRequest,
   myBillBlock,
@@ -46,6 +47,7 @@ router.get("/", listRequests);
 router.post("/", authorize(...REQUESTER_ROLES), createRequest);
 router.get("/:id", getRequest);
 router.post("/:id/approve", transition("APPROVE"));
+router.post("/:id/approve-and-pay", authorize(...REVIEWER_ROLES), approveAndPay);
 router.post("/:id/reject", transition("REJECT"));
 router.post("/:id/return", transition("RETURN"));
 router.post("/:id/resubmit", transition("RESUBMIT"));

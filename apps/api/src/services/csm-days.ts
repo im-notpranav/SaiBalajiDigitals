@@ -1,7 +1,7 @@
 import { prisma } from "../utils/prisma";
 import { CSM_STAFF, csmDailyLogin } from "../utils/csm-requests";
 import { addDays, dayKey, todayIST } from "../utils/work-allocation";
-import { staffDays, type DayStatus, type StaffDay } from "./staff-days";
+import { isLate, staffDays, type DayStatus, type StaffDay } from "./staff-days";
 
 /**
  * Each CSM's days with their approved visits, cover and no-uniform days (owner, 2026-12-30). What a
@@ -11,7 +11,7 @@ import { staffDays, type DayStatus, type StaffDay } from "./staff-days";
  */
 export type CsmDayStatus = DayStatus | "NO_LOGIN";
 
-export interface CsmDay extends Pick<StaffDay, "day" | "day_off" | "days" | "cut" | "late" | "early" | "source" | "minutes" | "in_at" | "out_at" | "corrected" | "asked"> {
+export interface CsmDay extends Pick<StaffDay, "day" | "day_off" | "days" | "cut" | "late" | "early" | "late_permit" | "early_permit" | "late_no" | "source" | "minutes" | "in_at" | "out_at" | "corrected" | "corrected_by" | "asked"> {
   /** Null when nothing can be said yet, or before the person joined. */
   status: CsmDayStatus | null;
   /** Logged in away from the office with no approved visit. */
@@ -95,7 +95,7 @@ export function csmTotals({ days, ...p }: CsmMonth) {
     half_days,
     days: present + half_days / 2,
     absent: count((d) => d.status === "ABSENT"),
-    lates: count((d) => d.late || d.early),
+    lates: count(isLate),
     leave: count((d) => d.status === "ON_LEAVE"),
     no_login: count((d) => d.status === "NO_LOGIN"),
     away: count((d) => d.away),

@@ -24,20 +24,22 @@ function AdminReports() {
   // The Production Manager sees no money, so not the tabs the API refuses them.
   const noMoney = user?.role === "OPERATION_MANAGER";
   const search = Route.useSearch();
+  // WhatsApp, changes and logins are about the whole company, not one branch (owner, 2027-01-02).
+  const older = user?.role === "BRANCH_MANAGER" ? OLDER.filter((t) => t !== "system") : OLDER;
   if (!noMoney && !search.tab)
     return (
       <RegistersPage
         search={search}
         onSearch={(next) => navigate({ search: next, replace: next.report === search.report })}
         isSuper={user?.role === "ADMIN" && !!user.is_super_admin}
-        seesAttendance={user?.role === "ADMIN"}
-        older={OLDER}
+        seesAttendance={user?.role === "ADMIN" || user?.role === "BRANCH_MANAGER"}
+        older={older}
       />
     );
   return (
     <ReportsPage
       home="/admin/reports"
-      tabs={noMoney ? ["orders", "csm", "production", "printing", "delay", "allocation", "masters", "system"] : OLDER}
+      tabs={noMoney ? ["orders", "csm", "production", "printing", "delay", "allocation", "masters", "system"] : older}
       search={search}
       onSearch={(next) => navigate({ search: next, replace: next.tab === search.tab })}
       title="Reports"

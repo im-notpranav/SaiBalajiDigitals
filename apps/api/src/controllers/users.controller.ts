@@ -14,8 +14,14 @@ import { OPEN_STATUSES } from "../utils/order-status";
 
 import { createUserSchema, updateMeSchema, updateUserSchema, resetPasswordSchema } from "../utils/validators";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
+import { ownTimes } from "../utils/attendance-timing";
+import { PayError } from "../utils/pay-error";
+import { todayIST } from "../utils/work-allocation";
+import { setOwnTiming } from "../services/own-timing";
 import { branchProblem } from "../utils/branches";
 import { holdsRole, sessionUserOf, withAnyRole, withRole } from "../utils/roles";
+
+const ownTimingOf = (v: { shift_in?: string | null; shift_out?: string | null }) => (v.shift_in && v.shift_out ? { in: v.shift_in, out: v.shift_out } : null);
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -42,12 +48,18 @@ export const getUsers = async (req: Request, res: Response) => {
       select: {
         id: true, name: true, username: true, role: true, extra_roles: true, email: true, phone: true, whatsapp_opt_out: true, photo_url: true,
         is_super_admin: true, can_manage_client_logins: true, created_at: true, is_active: true, last_login_at: true, emp_code: true,
+        ownTimings: { select: { from_day: true, shift_in: true, shift_out: true } },
         branch: { select: { id: true, name: true } },
         // Only live codes: a removed code that jobs still carry stays linked but switched off.
         csmCodes: { where: { is_active: true }, select: { id: true, code: true, is_active: true }, orderBy: { code: "asc" } },
       },
     });
-    return res.status(200).json({ users: req.user?.view_only ? users.map(({ id, name, role, extra_roles }) => ({id, name, role, extra_roles})) : users });
+    if (req.user?.view_only) return res.status(200).json({ users: users.map(({ id, name, role, extra_roles }) => ({ id, name, role, extra_roles })) });
+    const today = todayIST();
+    return res.status(200).json({ users: users.map(({ ownTimings, ...u }) => {
+      const own = ownTimes(ownTimings, today);
+      return { ...u, shift_in: own?.in ?? null, shift_out: own?.out ?? null };
+    }) });
   } catch (err) {
     if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
     return res.status(500).json({ message: "Internal server error" });
@@ -175,13 +187,15 @@ export const createUser = async (req: Request, res: Response) => {
         select: { id: true, name: true, username: true, role: true, extra_roles: true, phone: true, email: true, branch_id: true },
       });
       if (holdsRole(created, "CSM") && csm_code) await linkCsmCode(tx, created.id, csm_code);
+      const own = ownTimingOf(parseResult.data);
+      if (own) await setOwnTiming(tx, created.id, own, parseResult.data.shift_from, req.user!.id);
       return created;
     });
 
     return res.status(201).json(user);
   } catch (err: any) {
     if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
-    if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+    if (err instanceof HttpError || err instanceof PayError) return res.status(err.status).json({ message: err.message });
     const msg = uniqueViolationMessage(err);
     if (msg) return res.status(400).json({ message: msg });
     console.error(err);
@@ -555,6 +569,9 @@ export const updateUser = async (req: Request, res: Response) => {
     if (wrongBranch) return res.status(400).json({ message: wrongBranch });
 
     const updatedUser = await withAudit(req.user!.id, async (tx) => {
+      // Left out keeps the timing as it is; both empty is the timing of the role again. First, as it
+      // waits for payroll, and payroll may wait for this person's row.
+      if (parsed.data.shift_in !== undefined) await setOwnTiming(tx, id, ownTimingOf(parsed.data), parsed.data.shift_from, req.user!.id);
       const saved = await tx.user.update({
         where: { id },
         data: {
@@ -587,7 +604,7 @@ export const updateUser = async (req: Request, res: Response) => {
     return res.status(200).json(updatedUser);
   } catch (err: any) {
     if (err instanceof RosterConflict) return res.status(409).json({ message: err.message });
-    if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+    if (err instanceof HttpError || err instanceof PayError) return res.status(err.status).json({ message: err.message });
     if (err.code === "P2025") {
       return res.status(404).json({ message: "User not found" });
     }

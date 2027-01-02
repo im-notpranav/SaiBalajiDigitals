@@ -12,6 +12,8 @@ import { prisma } from "../utils/prisma";
 import { getSetting, setSetting } from "../utils/app-settings";
 import { csmMayOpen } from "../utils/client-owner";
 import {
+  AWAITS_ORDER,
+  CLOSE_REASONS,
   FILE_MIME,
   MAX_EXPORT,
   MAX_EXPORT_PDF,
@@ -24,6 +26,7 @@ import {
   nextRecceNo,
   putShotBytes,
   readShot,
+  recceOfCsm,
   recceScope,
   reportBaseName,
   sftOf,
@@ -31,6 +34,7 @@ import {
 } from "../utils/recce";
 import { ReportUnavailable, afterSubmit, clearsAt, reportFile } from "../services/recce/job";
 import { lowerKey, nameKey, properName } from "../utils/master-names";
+import { pickableMedia } from "../utils/outward";
 import { notifyNameRequested, notifyUser } from "../services/notifications.service";
 import { MAX_TASK_ROWS, readTasks, tasksTemplate } from "../services/recce/tasks-excel";
 import { quotableClients } from "../utils/quotation";
@@ -84,6 +88,7 @@ const DETAIL = {
   shots: { select: { id: true, kind: true, work_id: true, width: true, height: true, uploaded_at: true } },
   files: { select: { kind: true, size_bytes: true, created_at: true } },
   install: { include: INSTALL },
+  closer: { select: { name: true } },
 } satisfies Prisma.RecceInclude;
 
 type Detail = Prisma.RecceGetPayload<{ include: typeof DETAIL }>;
@@ -128,7 +133,22 @@ async function areaKeys(): Promise<Set<string>> {
 }
 const isNewArea = (keys: Set<string>, name: string) => !!name.trim() && !keys.has(lowerKey(name)) && !keys.has(nameKey(name));
 
-function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = false) {
+/** Closed without an order (owner, 2027-01-02): when, by whom and why; null while it is open. */
+const closedOf = (r: { closed_at: Date | null; close_reason: string | null; closer: { name: string } | null }) =>
+  r.closed_at ? { at: r.closed_at, by: r.closer?.name ?? null, reason: r.close_reason ?? "" } : null;
+
+/**
+ * Which of these recces this person may close and open again: the Admin all, a CSM their own. Those
+ * who only read as the Admin does, none.
+ */
+async function closable({ user }: Request, ids: number[]): Promise<Set<number>> {
+  if (!user || user.view_only || !ids.length) return new Set();
+  if (user.role === "ADMIN") return new Set(ids);
+  if (user.role !== "CSM") return new Set();
+  return new Set((await prisma.recce.findMany({ where: { AND: [{ id: { in: ids } }, recceOfCsm(user.id)] }, select: { id: true } })).map((r) => r.id));
+}
+
+function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = false, mayClose = false) {
   const shot = (kind: string, workId: number | null = null) => {
     const s = r.shots.find((x) => x.kind === kind && x.work_id === workId);
     return s ? { id: s.id, width: s.width, height: s.height } : null;
@@ -205,6 +225,8 @@ function serialize(r: Detail, viewer: { id: number; role: string }, areaNew = fa
     },
     file_name: reportBaseName(r, r.client?.short_name),
     install: installOf(r.install),
+    closed: closedOf(r),
+    may_close: mayClose && r.status === "SUBMITTED",
     can_edit: mine && r.status === "DRAFT",
     missing: r.status === "DRAFT" ? missingForSubmit(r) : [],
   };
@@ -229,17 +251,18 @@ export const reload = (id: number) => prisma.recce.findUniqueOrThrow({ where: { 
 
 /** The recce as the app shows it, with its New-area mark. */
 export async function present(r: Detail, req: Request) {
-  return serialize(r, actor(req), await areaIsNew(r.area_name));
+  const [areaNew, close] = await Promise.all([areaIsNew(r.area_name), closable(req, [r.id])]);
+  return serialize(r, actor(req), areaNew, close.has(r.id));
 }
 
 /* ------------------------------------------------------------------ pick-lists */
 
 /** Clients, media and areas for the paster's form (pasters cannot open the Master Library). */
-export async function recceOptions(_req: Request, res: Response) {
+export async function recceOptions(req: Request, res: Response) {
   try {
     const [clients, media, areas] = await Promise.all([
       prisma.client.findMany({ where: { is_active: true }, select: { id: true, name: true, short_name: true }, orderBy: { name: "asc" } }),
-      prisma.media.findMany({ where: { is_active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      prisma.media.findMany({ where: { is_active: true, AND: [pickableMedia(req.user!.role)] }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
       prisma.area.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { name: "asc" } }),
     ]);
     res.json({ clients, media, areas: areas.map((a) => a.name) });
@@ -316,6 +339,8 @@ const listQuery = z.object({
   status: z.enum(["DRAFT", "SUBMITTED"]).optional(),
   /** "available": the PDF and PPT can still be made; "cleared": photos gone after 60 days. */
   files: z.enum(["available", "cleared"]).optional(),
+  /** "waiting": no order from it yet; "closed": closed without one. */
+  order: z.enum(["waiting", "closed"]).optional(),
   /** Recces given to a Paster or Helper from the office and not submitted yet. */
   assigned: z.literal("1").optional(),
   /** Submitted ones nobody asked an installation on yet, while their photos last. */
@@ -343,8 +368,11 @@ export async function listRecces(req: Request, res: Response) {
     if (q.status) and.push({ status: q.status });
     if (q.client_id) and.push({ client_id: q.client_id });
     if (q.files === "available") and.push({ status: "SUBMITTED", purged_at: null });
-    if (q.install) and.push({ status: "SUBMITTED", purged_at: null, install: { is: null } });
+    // One closed without an order has nothing to install.
+    if (q.install) and.push({ status: "SUBMITTED", purged_at: null, install: { is: null }, closed_at: null });
     if (q.files === "cleared") and.push({ purged_at: { not: null } });
+    if (q.order === "waiting") and.push(AWAITS_ORDER);
+    if (q.order === "closed") and.push({ closed_at: { not: null } });
     if (q.q) {
       and.push({
         OR: [
@@ -379,12 +407,14 @@ export async function listRecces(req: Request, res: Response) {
           client: { select: { short_name: true } },
           order: { select: { id: true, order_no: true } },
           install: { select: { finished_at: true } },
+          closer: { select: { name: true } },
           works: { select: { width_in: true, height_in: true, qty: true } },
           files: { select: { kind: true, size_bytes: true } },
         },
       }),
       areaKeys(),
     ]);
+    const close = await closable(req, rows.map((r) => r.id));
     res.json({
       total,
       page: q.page,
@@ -410,6 +440,8 @@ export async function listRecces(req: Request, res: Response) {
         planned_media: r.planned_media,
         changes: corrections(r),
         order: r.order,
+        closed: closedOf(r),
+        may_close: close.has(r.id) && r.status === "SUBMITTED",
         /** Its installation: asked for, finished, or null when nobody asked. */
         install: r.install ? (r.install.finished_at ? "DONE" : "OPEN") : null,
         created_at: r.created_at,
@@ -533,8 +565,8 @@ const workBody = z.object({
   qty: z.number().int().min(1, "Qty must be at least 1.").max(10_000),
 });
 
-async function mediaName(id: number) {
-  return (await prisma.media.findFirst({ where: { id, is_active: true }, select: { name: true } }))?.name ?? null;
+async function mediaName(id: number, role: string) {
+  return (await prisma.media.findFirst({ where: { id, is_active: true, AND: [pickableMedia(role)] }, select: { name: true } }))?.name ?? null;
 }
 
 export async function addWork(req: Request, res: Response) {
@@ -544,7 +576,7 @@ export async function addWork(req: Request, res: Response) {
     if (r.works.length >= MAX_WORKS) return fail(res, 409, `A Recce can have up to ${MAX_WORKS} works.`);
     const parsed = workBody.safeParse(req.body);
     if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Invalid work.");
-    const name = await mediaName(parsed.data.media_id);
+    const name = await mediaName(parsed.data.media_id, req.user!.role);
     if (!name) return fail(res, 400, "Pick a media from the list.");
     const seq = (r.works.at(-1)?.seq ?? 0) + 1;
     const work = await prisma.recceWork.create({ data: { ...parsed.data, recce_id: r.id, seq, media_name: name } });
@@ -564,8 +596,8 @@ export async function updateWork(req: Request, res: Response) {
     const parsed = workBody.partial().safeParse(req.body);
     if (!parsed.success) return fail(res, 400, parsed.error.issues[0]?.message ?? "Invalid work.");
     const data: Prisma.RecceWorkUncheckedUpdateInput = { ...parsed.data };
-    if (parsed.data.media_id) {
-      const name = await mediaName(parsed.data.media_id);
+    if (parsed.data.media_id && parsed.data.media_id !== work.media_id) {
+      const name = await mediaName(parsed.data.media_id, req.user!.role);
       if (!name) return fail(res, 400, "Pick a media from the list.");
       data.media_name = name;
     }
@@ -775,6 +807,7 @@ export async function linkOrder(req: Request, res: Response) {
   try {
     const r = await findVisible(req, id);
     if (!r || r.status === "DRAFT") return fail(res, 404, "Recce not found.");
+    if (parsed.data.order_no && r.closed_at) return fail(res, 409, CLOSED_FIRST);
     let orderId: number | null = null;
     if (parsed.data.order_no && (await areaIsNew(r.area_name))) {
       // A paster may type an area that is not in the Locations list; an order needs it approved (owner, 2026-12-12).
@@ -799,13 +832,68 @@ export async function linkOrder(req: Request, res: Response) {
       }
       orderId = order.id;
     }
-    await prisma.recce.update({
-      where: { id },
+    // Asked again in the same step: someone may close it meanwhile.
+    const done = await prisma.recce.updateMany({
+      where: { id, ...(orderId ? { closed_at: null } : {}) },
       data: { order_id: orderId, linked_by: orderId ? req.user!.id : null, linked_at: orderId ? new Date() : null },
     });
+    if (!done.count) return fail(res, 409, CLOSED_FIRST);
     res.json(await present(await reload(id), req));
   } catch (err) {
     serverError(res, "link order", err);
+  }
+}
+
+const CLOSED_FIRST = "This Recce is closed. Open it again before you link an order.";
+
+const closeBody = z.object({
+  reason: z.enum(CLOSE_REASONS),
+  /** Said with "Other". */
+  note: optText(200),
+});
+
+/** The submitted recce if this person may close it or open it again; answers the request itself otherwise. */
+async function ownSubmitted(req: Request, res: Response): Promise<Detail | null> {
+  const id = idOf(req.params.id);
+  if (!id) return void fail(res, 400, "Invalid recce."), null;
+  const r = await findVisible(req, id);
+  if (!r || r.status === "DRAFT") return void fail(res, 404, "Recce not found."), null;
+  if (!(await closable(req, [id])).has(id)) return void fail(res, 403, "Only the client's CSM or the Admin can do this."), null;
+  return r;
+}
+
+/**
+ * Closes a recce no order will come from (owner, 2027-01-02), so that it stops waiting in Pending
+ * Tasks. The client's CSM or the Admin; it can be opened again.
+ */
+export async function closeRecce(req: Request, res: Response) {
+  const parsed = closeBody.safeParse(req.body);
+  if (!parsed.success) return fail(res, 400, "Pick why this Recce is closed.");
+  try {
+    const r = await ownSubmitted(req, res);
+    if (!r) return;
+    const { reason, note } = parsed.data;
+    // Only one that still waits moves: it may have got its order, or been closed, a moment ago.
+    const done = await prisma.recce.updateMany({
+      where: { id: r.id, ...AWAITS_ORDER },
+      data: { closed_at: new Date(), closed_by: req.user!.id, close_reason: reason === "Other" && note ? `Other: ${note}` : reason },
+    });
+    if (!done.count) return fail(res, 409, r.order ? `This Recce has order ${r.order.order_no}. It does not need closing.` : "This Recce was just closed or linked to an order.");
+    res.json(await present(await reload(r.id), req));
+  } catch (err) {
+    serverError(res, "close", err);
+  }
+}
+
+/** Opens a closed recce again: it waits for its order as before. */
+export async function reopenRecce(req: Request, res: Response) {
+  try {
+    const r = await ownSubmitted(req, res);
+    if (!r) return;
+    await prisma.recce.updateMany({ where: { id: r.id }, data: { closed_at: null, closed_by: null, close_reason: null } });
+    res.json(await present(await reload(r.id), req));
+  } catch (err) {
+    serverError(res, "reopen", err);
   }
 }
 
@@ -968,7 +1056,7 @@ export async function tasksTemplateFile(req: Request, res: Response) {
   try {
     const client = await prisma.client.findFirst({ where: { AND: [{ id: clientId }, quotableClients(actor(req))] }, select: { name: true, short_name: true } });
     if (!client) return fail(res, 404, "Pick a client you look after.");
-    const [areas, media, people] = await Promise.all([activeAreas(), activeMedia(), surveyors()]);
+    const [areas, media, people] = await Promise.all([activeAreas(), activeMedia(req.user!.role), surveyors()]);
     // Two people of one name are listed by username, which the upload also matches.
     const same = new Map<string, number>();
     for (const p of people) same.set(lowerKey(p.name), (same.get(lowerKey(p.name)) ?? 0) + 1);
@@ -999,7 +1087,7 @@ export async function taskOptions(req: Request, res: Response) {
       prisma.client.findMany({ where: quotableClients(actor(req)), select: { id: true, name: true, short_name: true } }),
       activeAreas(),
       surveyors(),
-      activeMedia(),
+      activeMedia(req.user!.role),
     ]);
     res.json({
       clients: clients
@@ -1031,7 +1119,7 @@ export async function previewTasks(req: Request, res: Response) {
     if (problem) return fail(res, 400, problem);
     const other = rows.find((r) => r.client && ![client.name, client.short_name ?? ""].some((n) => n && lowerKey(n) === lowerKey(r.client)));
     if (other) return fail(res, 400, `Row ${other.row} is for "${other.client}", not the client you picked. Upload one client at a time.`);
-    const [areas, people, media] = await Promise.all([activeAreas(), surveyors(), activeMedia()]);
+    const [areas, people, media] = await Promise.all([activeAreas(), surveyors(), activeMedia(req.user!.role)]);
     res.json({
       rows: rows.map(({ client: _client, paster, ...r }) => {
         const p = paster.toUpperCase();
@@ -1076,8 +1164,8 @@ const assignBody = z.object({
     .max(MAX_TASK_ROWS, `Assign at most ${MAX_TASK_ROWS} rows at a time.`),
 });
 
-const activeMedia = async () =>
-  (await prisma.media.findMany({ where: { is_active: true }, select: { name: true }, orderBy: { name: "asc" } })).map((m) => m.name);
+const activeMedia = async (role: string) =>
+  (await prisma.media.findMany({ where: { is_active: true, AND: [pickableMedia(role)] }, select: { name: true }, orderBy: { name: "asc" } })).map((m) => m.name);
 const findName = (names: string[], name: string) =>
   names.find((n) => lowerKey(n) === lowerKey(name)) ?? names.find((n) => nameKey(n) === nameKey(name));
 
@@ -1089,8 +1177,8 @@ export const isDay = (v: string) => DAY_RE.test(v) && !Number.isNaN(Date.parse(v
  * `kept` is the date and the media a Recce already has: those may stay though the day has passed
  * or the media was archived.
  */
-async function checkTasks(rows: TaskInput[], kept?: { due_date: string | null; planned_media: string[] }) {
-  const [areas, people, media] = await Promise.all([activeAreas(), surveyors(), activeMedia()]);
+async function checkTasks(rows: TaskInput[], role: string, kept?: { due_date: string | null; planned_media: string[] }) {
+  const [areas, people, media] = await Promise.all([activeAreas(), surveyors(), activeMedia(role)]);
   const known = [...media, ...(kept?.planned_media ?? [])];
   const today = todayIST();
   /** `row` counts from 0, as the rows were sent. */
@@ -1133,7 +1221,7 @@ export async function assignTasks(req: Request, res: Response) {
   try {
     const client = await prisma.client.findFirst({ where: { AND: [{ id: client_id }, quotableClients(actor(req))] }, select: { id: true, name: true, short_name: true } });
     if (!client) return fail(res, 400, "Pick a client you look after.");
-    const { made, problems } = await checkTasks(rows);
+    const { made, problems } = await checkTasks(rows, req.user!.role);
     if (problems.length) return res.status(400).json({ message: `Row ${problems[0].row + 1}: ${problems[0].message}`, problems });
     const ids = await prisma.$transaction(
       made.map((m) =>
@@ -1193,7 +1281,7 @@ export async function changeTask(req: Request, res: Response) {
     const r = await givenDraft(req, res);
     if (!r) return;
     const due = r.due_date ? dayKey(r.due_date) : null;
-    const { made, problems } = await checkTasks([parsed.data], { due_date: due, planned_media: r.planned_media });
+    const { made, problems } = await checkTasks([parsed.data], req.user!.role, { due_date: due, planned_media: r.planned_media });
     if (problems.length) return res.status(400).json({ message: problems[0].message, problems });
     const m = made[0];
     // What the office changes now is what it gives; the paster's other corrections stay marked.

@@ -357,9 +357,8 @@ model User {
   attendanceRequests        AttendanceRequest[]   @relation("AttendanceRequestPerson")
   attendanceRequestsAsked   AttendanceRequest[]   @relation("AttendanceRequestAsker")
   attendanceRequestsDecided AttendanceRequest[]   @relation("AttendanceRequestDecider")
-  /// This person's own office timing, HH:MM (owner, 2027-01-02). Empty: the timing of their role in Settings.
-  shift_in                  String?
-  shift_out                 String?
+  ownTimings                PersonTiming[]        @relation("PersonTimingOf")
+  ownTimingsSet             PersonTiming[]        @relation("PersonTimingSetter")
   /// The WhatsApp group this person sends the day sheet to, as an invite link (owner, 2027-01-02).
   whatsapp_group_link       String?
   whatsapp_group_name       String?
@@ -2391,6 +2390,8 @@ model PaymentRequest {
   events                PaymentRequestEvent[]
   attachments           PaymentAttachment[]
   bankEntries           BankEntry[]
+  /// The purchase bills it paid.
+  purchaseBills         PurchaseBill[]
   created_at            DateTime              @default(now())
   updated_at            DateTime              @updatedAt
 
@@ -4153,6 +4154,22 @@ model Payslip {
 // ----------------------------------------------------------------------------------------
 
 /// The day's attendance report was shared, so Cost Control is not reminded again that day.
+/// A person's own office timing from a day on, HH:MM (owner, 2027-01-02). Both empty: the timing of
+/// their role in Settings again. The days before it keep what counted then.
+model PersonTiming {
+  id         Int      @id @default(autoincrement())
+  user_id    Int
+  user       User     @relation("PersonTimingOf", fields: [user_id], references: [id], onDelete: Cascade)
+  from_day   DateTime @db.Date
+  shift_in   String?
+  shift_out  String?
+  set_by     Int?
+  setter     User?    @relation("PersonTimingSetter", fields: [set_by], references: [id], onDelete: SetNull)
+  created_at DateTime @default(now())
+
+  @@unique([user_id, from_day])
+}
+
 model AttendanceShare {
   id        Int      @id @default(autoincrement())
   day       DateTime @unique @db.Date
@@ -4206,6 +4223,8 @@ model PettyEntry {
   closed_at      DateTime?
   moves          PettyMove[]
   files          PettyFile[]
+  /// The purchase bills it paid.
+  bills          PurchaseBill[]
   created_at     DateTime    @default(now())
   updated_at     DateTime    @updatedAt
 
@@ -4388,6 +4407,12 @@ model PurchaseBill {
   paid_by_id     Int?
   paidBy         User?          @relation("PurchasePayer", fields: [paid_by_id], references: [id], onDelete: SetNull)
   paid_by_name   String?
+  /// The petty cash entry or the payment request whose money paid it, so that money counts once: on
+  /// this bill. One payment may cover several bills; a bill has one of the two at most.
+  petty_entry_id     Int?
+  pettyEntry         PettyEntry?     @relation(fields: [petty_entry_id], references: [id], onDelete: SetNull)
+  payment_request_id Int?
+  paymentRequest     PaymentRequest? @relation(fields: [payment_request_id], references: [id], onDelete: SetNull)
   /// Seen in GSTR-2B, the "GST2" column.
   gst2b_ok       Boolean        @default(false)
   remarks        String?
@@ -4401,6 +4426,8 @@ model PurchaseBill {
   @@index([bill_date])
   @@index([supplier_id, bill_no])
   @@index([order_id])
+  @@index([petty_entry_id])
+  @@index([payment_request_id])
 }
 
 /// The material on a purchase bill.

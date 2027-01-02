@@ -46,9 +46,9 @@ beforeAll(async () => {
   await prisma.bioPerson.create({ data: { number: `889${Date.now() % 100_000}`, name: visitor } });
   await punch(`889${Date.now() % 100_000}`, day(4), "09:30", "18:30");
   for (const d of WEEKDAYS.filter((d) => d >= "2026-12-31" && !SILENT.includes(d))) {
-    await punch(numberOf.get(csm.id)!, d, "09:30", "18:35");
+    await punch(numberOf.get(csm.id)!, d, "09:30", "19:05");
     // The clerk was away on the 5th, when the machine was working.
-    if (d !== day(5)) await punch(numberOf.get(clerk.id)!, d, "09:25", "18:30");
+    if (d !== day(5)) await punch(numberOf.get(clerk.id)!, d, "09:25", "19:00");
   }
   // The paster logs in on the phone: three days missed, and half of the 7th.
   for (const d of WEEKDAYS.filter((d) => ![day(4), day(5), day(6)].includes(d)))

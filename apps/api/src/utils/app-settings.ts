@@ -3,6 +3,7 @@
  * used until someone saves a value, and a validator for what may be saved.
  */
 import { prisma } from "./prisma";
+import { DEFAULT_TIMING, validTimings, type Timing } from "./attendance-timing";
 import { isGoogleSheetUrl } from "./google-sheet";
 
 export const SETTINGS = {
@@ -42,6 +43,8 @@ export const SETTINGS = {
   },
   /** Minutes between the location points of a phone on duty or overtime (owner, 2026-12-27). */
   track_minutes: { default: 1 as number, valid: (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 60 },
+  /** The office timing by role, each change with the day it counts from (owner, 2027-01-02). */
+  attendance_timing: { default: DEFAULT_TIMING as Timing[], valid: validTimings },
   /** The first month payroll covers, as 2027-01 (owner, 2026-12-30). Nothing before it is worked out. */
   payroll_start_month: { default: "2027-01" as string, valid: (v: unknown) => typeof v === "string" && /^20\d{2}-(0[1-9]|1[0-2])$/.test(v) },
   /** Days of casual leave paid in each month. One not used is lost. */
@@ -231,19 +234,27 @@ type SettingValue<K extends SettingKey> = (typeof SETTINGS)[K]["default"];
 const CACHE_MS = 60_000;
 const cache = new Map<SettingKey, { value: unknown; at: number }>();
 
+/** What is saved now, past the cache: for a change that builds on it, inside that change's transaction. */
+export async function readSetting<K extends SettingKey>(key: K, db: Pick<typeof prisma, "appSetting"> = prisma): Promise<SettingValue<K>> {
+  const row = await db.appSetting.findUnique({ where: { key } });
+  return row && SETTINGS[key].valid(row.value) ? (row.value as SettingValue<K>) : SETTINGS[key].default;
+}
+
 export async function getSetting<K extends SettingKey>(key: K): Promise<SettingValue<K>> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as SettingValue<K>;
-  const row = await prisma.appSetting.findUnique({ where: { key } });
-  const value = row && SETTINGS[key].valid(row.value) ? (row.value as SettingValue<K>) : SETTINGS[key].default;
+  const value = await readSetting(key);
   cache.set(key, { value, at: Date.now() });
   return value;
 }
 
+/** Drops what is kept of a setting, when the transaction that saved it did not go through. */
+export const forgetSetting = (key: SettingKey) => void cache.delete(key);
+
 /** Saves a setting; returns false when the value is not allowed. `userId` null = the server. */
-export async function setSetting<K extends SettingKey>(key: K, value: unknown, userId: number | null): Promise<boolean> {
+export async function setSetting<K extends SettingKey>(key: K, value: unknown, userId: number | null, db: Pick<typeof prisma, "appSetting"> = prisma): Promise<boolean> {
   if (!SETTINGS[key].valid(value)) return false;
-  await prisma.appSetting.upsert({
+  await db.appSetting.upsert({
     where: { key },
     create: { key, value: value as any, updated_by: userId },
     update: { value: value as any, updated_by: userId },

@@ -1,11 +1,14 @@
 import type { Prisma } from "@prisma/client";
+import { getSetting } from "../utils/app-settings";
+import { officeGroup, type AttendanceGroup } from "../utils/attendance-groups";
 import { attendanceMonth, monthSpan } from "../utils/attendance-month";
+import { ownShift, roleShift, timingKind, type OwnTiming } from "../utils/attendance-timing";
 import { acrossBranches, currentBranch, workersOf } from "../utils/branch-scope";
 import { CSM_STAFF, isCsmStaff } from "../utils/csm-requests";
 import { empCode } from "../utils/emp-code";
 import { prisma } from "../utils/prisma";
 import { istDay } from "../utils/report-range";
-import { FIELD_ROLES, fieldPerson, isFieldRole } from "../utils/roles";
+import { FIELD_ROLES, fieldPerson, isFieldRole, type FieldRole } from "../utils/roles";
 import { addDays, dayKey, todayIST } from "../utils/work-allocation";
 import { plainNumber } from "./bio-people";
 import { cutLates, extraMinutes, overtimeWork, punchesByDay, workedDay, type CutReason, type DayRule, type WorkedDay } from "./day-rules";
@@ -14,7 +17,7 @@ import { cutLates, extraMinutes, overtimeWork, punchesByDay, workedDay, type Cut
  * Everyone's days, worked out from the punches on the office machines, the logins on the phone,
  * approved overtime, approved leave, Sundays and public holidays (owner, 2026-12-28 and 2027-01-01).
  * Every attendance page, its Excel files and the calendars read from here, so they always agree.
- * What a day counts is in services/day-rules.ts.
+ * What a day counts is in services/day-rules.ts, by the timing of the person or of their role.
  *
  * Someone in the office's list without a CRM account is here too, by name. Office staff are absent
  * on a working day without a punch, but only from their first punch ever, and only when the machine
@@ -28,6 +31,8 @@ export interface DayOvertime {
   minutes: number;
   missed_logout: boolean;
 }
+/** Permission to come late or to leave early: waiting for the Admin, or given. */
+export type Permit = "ASKED" | "GIVEN";
 export interface StaffDay {
   day: string;
   /** "Sunday", a holiday's name, or null. */
@@ -38,18 +43,26 @@ export interface StaffDay {
   out_at: string | null;
   /** 1 = full day, 0.5 = half day, 0 = no duty, null = not over yet. */
   days: number | null;
-  /** Why it is a half day, or a CSM's absent day with punches (services/day-rules.ts). */
+  /** Why it is a half day, or an absent day with punches (services/day-rules.ts). */
   cut: CutReason | null;
+  /** Shown also on a half day, which is not one of the month's. For field staff only to know: their hours decide. */
   late: boolean;
   early: boolean;
+  /** One that is given is shown, and not counted. */
+  late_permit: Permit | null;
+  early_permit: Permit | null;
+  /** Which one of the month's late or early days it is, once it is counted. */
+  late_no: number | null;
   source: WorkedDay["source"] | null;
   /** The Admin approved other times for it, or that it counts as a full day. */
   corrected: "TIMES" | "FULL_DAY" | null;
+  /** Who approved that. */
+  corrected_by: string | null;
   /** A correction or leave for it waits for the Admin. */
   asked: boolean;
   /** Duty that counts: for field staff at most 10 hours a day (services/duty-hours.ts). */
   minutes: number;
-  /** Worked after 6:30 pm and before 10 pm, for office staff and CSMs. Only shown, never paid. */
+  /** Worked after the day's end and before 10 pm, for office staff and CSMs. Only shown, never paid. */
   extra_minutes: number;
   /** Approved. */
   overtime: DayOvertime[];
@@ -71,6 +84,8 @@ export interface StaffMonth {
   emp_code: string;
   /** A role, or the designation in the office's list. */
   role: string;
+  /** What the attendance page filters by. */
+  group: AttendanceGroup;
   /** The branch, or else the office of the machine they use. */
   office: string;
   /** The branch of someone without an account, from the machine they use. */
@@ -160,7 +175,7 @@ async function machineSide(from: Date, to: Date) {
 
 /** `from` up to, not including, `to`. */
 export async function staffDays(from: Date, to: Date, { userIds, openToday = false, csms, payroll = false }: StaffDaysAsk): Promise<StaffMonth[]> {
-  // The third late of a month is known only from the month's beginning.
+  // Which late of a month a day is, is known only from the month's beginning.
   const start = monthSpan(attendanceMonth(dayKey(from))).from;
   const range = { gte: start, lt: to };
   const shown = { gte: from, lt: to };
@@ -175,7 +190,8 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
     { overtime: { some: { status: "APPROVED", work_date: shown } } },
     { attendanceRequests: { some: { status: "APPROVED", day: { lt: to }, to_day: { gte: from } } } },
   ];
-  const [people, holidays, requests, unaccountedOvertime] = await Promise.all([
+  const [timings, people, holidays, requests, unaccountedOvertime] = await Promise.all([
+    getSetting("attendance_timing"),
     prisma.user.findMany({
       // Field staff are always listed. Others, and anyone who has left, only when something is known
       // of them: otherwise they would be absent every day.
@@ -200,6 +216,7 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
         is_active: true,
         created_at: true,
         branch_id: true,
+        ownTimings: { select: { from_day: true, shift_in: true, shift_out: true } },
         branch: { select: { name: true } },
         payProfile: { select: { joined_on: true, left_on: true } },
         attendance: { where: { day: range }, orderBy: { in_at: "asc" }, select: { kind: true, day: true, status: true, in_at: true, out_at: true, minutes: true } },
@@ -219,7 +236,7 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
       prisma.attendanceRequest.findMany({
         where: { status: { in: ["PENDING", "APPROVED"] }, day: { lt: to }, to_day: { gte: start }, ...(userIds && { user_id: { in: userIds } }) },
         orderBy: { id: "asc" },
-        select: { user_id: true, number: true, kind: true, status: true, day: true, to_day: true, in_at: true, out_at: true },
+        select: { user_id: true, number: true, kind: true, status: true, day: true, to_day: true, in_at: true, out_at: true, decider: { select: { name: true } } },
       }),
     ),
     userIds || payroll ? [] : acrossBranches(() =>
@@ -240,6 +257,10 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
   interface Source {
     key: string;
     group: DayRule;
+    /** For the timing of the role. */
+    role?: string;
+    /** Their own timings, each from its day on, which win. */
+    own?: OwnTiming[];
     /** On the staff that day. */
     here: (day: string) => boolean;
     /** The first day they could log in on the phone. */
@@ -253,7 +274,12 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
   const daysOf = (p: Source): StaffDay[] => {
     const own = requestsOf(p.key);
     const covers = (r: (typeof own)[number], day: string) => dayKey(r.day) <= day && dayKey(r.to_day) >= day;
-    const correction = (day: string) => own.filter((r) => r.status === "APPROVED" && r.kind !== "LEAVE" && covers(r, day)).pop();
+    const correction = (day: string) => own.filter((r) => r.status === "APPROVED" && (r.kind === "TIMES" || r.kind === "FULL_DAY") && covers(r, day)).pop();
+    const permit = (kind: "LATE" | "EARLY", day: string): Permit | null => {
+      const asked = own.filter((r) => r.kind === kind && covers(r, day));
+      return asked.some((r) => r.status === "APPROVED") ? "GIVEN" : asked.length ? "ASKED" : null;
+    };
+    const shiftOn = (rule: DayRule, day: string) => ownShift(p.own ?? [], day) ?? roleShift(timings, timingKind(rule, p.role), day);
     const logins = p.attendance.map((a) => ({ ...a, day: dayKey(a.day) }));
     const punches = punchesByDay(machine.times.get(p.key) ?? [], logins);
     const since = machine.since.get(p.key);
@@ -264,9 +290,11 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
     const worked = dates.map(({ day, day_off }) => {
       const duty = logins.filter((a) => a.kind === "DUTY" && a.day === day);
       const right = correction(day);
+      // Duty on the phone is work in the field, also for an office person who holds a field role.
+      const rule = p.group === "OFFICE" && duty.length ? "FIELD" : p.group;
       const w = workedDay({
-        // Duty on the phone is work in the field, also for an office person who holds a field role.
-        rule: p.group === "OFFICE" && duty.length ? "FIELD" : p.group,
+        rule,
+        shift: shiftOn(rule, day),
         day,
         day_off: !!day_off,
         punches: punches.get(day) ?? [],
@@ -274,23 +302,26 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
         visit: p.visits.has(day),
         overtime: logins.some((a) => a.kind === "OVERTIME" && a.day === day),
         fixed: right?.in_at && right.out_at ? { in_at: right.in_at, out_at: right.out_at } : undefined,
+        permits: { late: permit("LATE", day) === "GIVEN", early: permit("EARLY", day) === "GIVEN" },
         now,
       });
       if (attendanceMonth(day) !== month) {
-        cutLates(p.group, lates);
+        cutLates(p.group, month, lates);
         month = attendanceMonth(day);
         lates = [];
       }
-      lates.push(w);
+      // A day in the field goes by its hours, so a late start there is not one of the month's.
+      lates.push(rule === "FIELD" ? null : w);
       return w;
     });
-    cutLates(p.group, lates);
+    cutLates(p.group, month, lates);
 
     return dates.flatMap(({ day, day_off }, i): StaffDay[] => {
       if (day < firstShown) return [];
       const w = worked[i] ?? null;
-      const corrected = correction(day)?.kind === "TIMES" ? "TIMES" : correction(day) ? "FULL_DAY" : null;
-      // Taken last, so a third late that is excused still counts as one of the month's.
+      const right = correction(day);
+      const corrected = right?.kind === "TIMES" ? "TIMES" : right ? "FULL_DAY" : null;
+      // Taken last, so a late day that is excused still counts as one of the month's.
       // A night's work stays overtime, and the day itself can still be made to count.
       const full = corrected === "FULL_DAY" && !day_off;
       if (full && w) [w.days, w.cut] = [1, null];
@@ -319,17 +350,21 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
         day,
         day_off,
         status,
-        in_at: w?.in_at.toISOString() ?? null,
+        in_at: w?.in_at?.toISOString() ?? null,
         out_at: w?.out_at?.toISOString() ?? null,
         days: w ? w.days : full ? 1 : 0,
         cut: w?.cut ?? null,
         late: w?.late ?? false,
         early: w?.early ?? false,
+        late_permit: permit("LATE", day),
+        early_permit: permit("EARLY", day),
+        late_no: w?.late_no ?? null,
         source: w?.source ?? (full ? "REQUEST" : null),
         corrected,
-        asked: own.some((r) => r.status === "PENDING" && covers(r, day)),
+        corrected_by: right?.decider?.name ?? null,
+        asked: own.some((r) => r.status === "PENDING" && r.kind !== "LATE" && r.kind !== "EARLY" && covers(r, day)),
         minutes: w?.minutes ?? 0,
-        extra_minutes: extraMinutes(p.group, w, day),
+        extra_minutes: extraMinutes(p.group, w, day, shiftOn(p.group, day)),
         overtime,
         overtime_minutes: overtime.reduce((sum, o) => sum + o.minutes, 0),
         overtime_waiting: ots.reduce((sum, o) => sum + (o.status === "PENDING" ? o.minutes : 0), 0),
@@ -353,11 +388,14 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
       name: u.name,
       emp_code: empCode(u.username),
       role: group === "FIELD" || (group === "OFFICE" && onPhone) ? (fieldPerson(u).role ?? u.role) : u.role,
+      group: group === "FIELD" ? (u.role as FieldRole) : group === "CSM" ? "CSM" : officeGroup(u.role),
       office: u.branch?.name ?? officeOf(key),
       branch_id: u.branch_id,
       days: daysOf({
         key,
         group,
+        role: u.role,
+        own: u.ownTimings,
         here: (day) => joined <= day && (left ? day <= left : u.is_active),
         account,
         attendance: u.attendance,
@@ -375,12 +413,16 @@ export async function staffDays(from: Date, to: Date, { userIds, openToday = fal
       name: p.name!,
       emp_code: p.number,
       role: p.designation ?? "",
+      group: "NO_LOGIN",
       office: officeOf(p.number),
       branch_id: machine.usual.get(p.number)?.branch_id ?? null,
       days: daysOf({ key: p.number, group: "OFFICE", here: (day) => machine.since.get(p.number)! <= day, account: "9999", attendance: [], overtime: unaccountedOvertime.filter((o) => o.number === p.number), leaves: [], visits: new Set() }),
     }));
   return [...accounts, ...others].sort(byCode);
 }
+
+/** One of the month's late or early days, for the totals: not permitted, not a half day, and never of field staff. */
+export const isLate = (d: Pick<StaffDay, "late_no">) => d.late_no !== null;
 
 /** One person's totals over their days. Someone still at work counts as present. */
 export function totalsOf({ days, ...person }: StaffMonth) {
@@ -393,8 +435,8 @@ export function totalsOf({ days, ...person }: StaffMonth) {
     full_days,
     half_days,
     days: full_days + half_days / 2,
-    /** Days late or left early, the ones that cut a day too. */
-    lates: days.filter((d) => d.late || d.early).length,
+    /** Days late or left early without permission, the ones that cut a day too. */
+    lates: days.filter(isLate).length,
     absent: count("ABSENT"),
     leave: count("ON_LEAVE"),
     day_off: count("DAY_OFF"),

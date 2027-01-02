@@ -1,7 +1,8 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, TargetBasis } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { nameCashCustomers } from "../utils/cash-customer";
 import { getSetting } from "../utils/app-settings";
+import { computeTotals } from "../utils/order-totals";
 import { todayIst } from "../utils/report-range";
 import { purgedYearList } from "./fy-archive";
 
@@ -11,6 +12,9 @@ import { purgedYearList } from "./fy-archive";
  *
  * Achieved is the bills of the month before tax, less the credit notes on those bills, whenever they
  * were issued. The orders of people with no target are one last row, so the rows add up to the company.
+ *
+ * A target may also be a number of orders (owner, 2027-01-02). Reached is then the orders made out of
+ * it; the incentive still comes from the billing above the rupee target kept beside it.
  */
 
 export const HOUSE_NAME = "Sai Balaji Digitals";
@@ -67,16 +71,45 @@ export async function billsIn(span: { start: Date; end: Date }, order: Prisma.Or
   }));
 }
 
+/** One order as a CSM's own make of a month. */
+export interface MadeRow { csm: number; month: string }
+
+/**
+ * The orders CSMs made in a time, by the order's date. Cancelled, general and lump-sum ones are not
+ * counted, nor one with nothing to bill, nor one combined into another (owner, 2027-01-02).
+ */
+export async function ordersMade(span: { start: Date; end: Date }, csms: number[]): Promise<MadeRow[]> {
+  if (!csms.length) return [];
+  const orders = await prisma.order.findMany({
+    where: { created_by: { in: csms }, date: { gte: span.start, lt: span.end }, cancelled_at: null, merged_into_id: null, is_general: false, is_lump_sum: false },
+    select: {
+      created_by: true, date: true,
+      items: { select: { amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, redo_state: true } },
+      adjustments: { where: { status: "Approved" }, select: { type: true, status: true, amount: true } },
+    },
+  });
+  return orders.filter((o) => computeTotals(o.items, o.adjustments).total_amount > 0).map((o) => ({ csm: o.created_by!, month: istMonthOf(o.date) }));
+}
+
 export interface MonthRow {
   key: string;
   user_id: number | null;
   name: string;
+  branch: { id: number; name: string } | null;
   month: string;
+  /** What the target is counted in; null without one, and for the months of the owner's file. */
+  basis: TargetBasis | null;
+  /** A target in orders, and the orders made towards it. Null on the other two. */
+  order_target: number | null;
+  orders_done: number | null;
+  /** The rupees the slabs work from, on every basis. */
   target: number | null;
   billed: number;
   credit: number;
   achieved: number;
+  /** Of the target: billing, or orders when the target is in orders. */
   percent: number | null;
+  reached: boolean;
   excess: number;
   /** By the slabs: this month's own once decided, today's until then. */
   calculated: number;
@@ -104,6 +137,12 @@ const isRemoved = (m: string) => purgedYearList().includes(Number(m.slice(0, 4))
 
 const sum = <T>(xs: T[], of: (x: T) => number) => round2(xs.reduce((s, x) => s + of(x), 0));
 const percentOf = (a: number, target: number | null) => (target ? Math.round((a / target) * 1000) / 10 : null);
+
+/** How far a month got: in orders when the target is in orders, in billing otherwise. */
+function progress(achieved: number, target: number | null, orders: { target: number; done: number } | null) {
+  const [have, want] = orders ? [orders.done, orders.target] : [achieved, target];
+  return { order_target: orders?.target ?? null, orders_done: orders?.done ?? null, percent: percentOf(have, want), reached: !!want && have >= want };
+}
 
 const incentiveInclude = { decider: { select: { name: true } }, recoveredIn: { select: { amount: true } }, recovers: { select: { amount: true } } } satisfies Prisma.CsmIncentiveInclude;
 type Decision = Prisma.CsmIncentiveGetPayload<{ include: typeof incentiveInclude }>;
@@ -139,12 +178,13 @@ export async function targetMonths(months: string[], only?: number): Promise<Mon
   const range = { gte: monthDate(from), lte: monthDate(to) };
   const [bills, targets, decisions, past, slabs] = await Promise.all([
     billsIn(monthSpan(from, to), only ? { created_by: only } : {}),
-    prisma.csmTarget.findMany({ where: { from_month: { lte: monthDate(to) }, ...(only ? { user_id: only } : {}) }, select: { user_id: true, from_month: true, target: true, user: { select: { name: true } } }, orderBy: { from_month: "desc" } }),
+    prisma.csmTarget.findMany({ where: { from_month: { lte: monthDate(to) }, ...(only ? { user_id: only } : {}) }, select: { user_id: true, from_month: true, target: true, basis: true, order_target: true, user: { select: { name: true, branch: { select: { id: true, name: true } } } } }, orderBy: { from_month: "desc" } }),
     prisma.csmIncentive.findMany({ where: { month: range, ...(only ? { user_id: only } : {}) }, include: incentiveInclude }),
-    prisma.csmPastMonth.findMany({ where: { month: range, ...(only ? { user_id: only } : {}) } }),
+    prisma.csmPastMonth.findMany({ where: { month: range, ...(only ? { user_id: only } : {}) }, include: { user: { select: { branch: { select: { id: true, name: true } } } } } }),
     getSetting("csm_incentive_slabs"),
   ]);
-  const people = new Map(targets.map((t) => [t.user_id, t.user.name]));
+  const people = new Map(targets.map((t) => [t.user_id, t.user]));
+  const made = await ordersMade(monthSpan(from, to), [...new Set(targets.filter((t) => t.basis === "ORDERS").map((t) => t.user_id))]);
   const pastMonths = new Set(past.map((p) => monthKey(p.month)));
   const out: MonthRow[] = [];
   for (const month of months) {
@@ -156,25 +196,29 @@ export async function targetMonths(months: string[], only?: number): Promise<Mon
         const no = /not\s*eligible/i.test(p.remarks ?? "");
         const calculated = Number(p.incentive);
         rows.push({
-          key: `past-${p.id}`, user_id: p.user_id, name: p.name, month, target, billed: achieved, credit: 0, achieved, percent: percentOf(achieved, target),
+          key: `past-${p.id}`, user_id: p.user_id, name: p.name, branch: p.user?.branch ?? null, month, basis: null, target, billed: achieved, credit: 0, achieved, ...progress(achieved, target, null),
           excess: target ? Math.max(0, round2(achieved - target)) : 0, calculated, past: true,
           incentive: { id: null, state: paid ? "PAID" : no ? "NOT_ELIGIBLE" : calculated > 0 ? "OPEN" : "NONE", amount: paid ?? (no ? 0 : calculated), reason: p.remarks, paid_on: null, decided_by: null, changed: false, recovered: 0, to_recover: 0, waived: 0 },
         });
       }
     } else {
       const mine = bills.filter((b) => b.month === month);
-      for (const [user_id, name] of people) {
+      for (const [user_id, { name, branch }] of people) {
         // The newest target that had started by this month; one of zero ends it.
-        const target = Number(targets.find((t) => t.user_id === user_id && monthKey(t.from_month) <= month)?.target ?? 0) || null;
+        const set = targets.find((t) => t.user_id === user_id && monthKey(t.from_month) <= month);
+        const target = Number(set?.target ?? 0) || null;
         const d = decisions.find((x) => x.user_id === user_id && monthKey(x.month) === month);
         if (!target && !d) continue;
         const own = mine.filter((b) => b.csm === user_id);
         const kept = d && isRemoved(month) ? d : null;
         const achieved = kept ? Number(kept.achieved) : sum(own, (b) => b.net);
         const goal = d?.paid_on ? Number(d.target) : target;
+        // A decided month keeps its basis and its count of orders, whatever is made or cancelled later.
+        const on = d ?? set;
+        const orders = on?.basis === "ORDERS" && on.order_target ? { target: on.order_target, done: d ? (d.orders_done ?? 0) : made.filter((o) => o.csm === user_id && o.month === month).length } : null;
         rows.push({
-          key: `${user_id}-${month}`, user_id, name, month, target: goal, billed: kept ? achieved : sum(own, (b) => b.billed), credit: kept ? 0 : sum(own, (b) => b.credit), achieved,
-          percent: percentOf(achieved, goal), excess: goal ? Math.max(0, round2(achieved - goal)) : 0, past: false, ...decided(d, goal, achieved, slabs),
+          key: `${user_id}-${month}`, user_id, name, branch, month, basis: goal ? on!.basis : null, target: goal, billed: kept ? achieved : sum(own, (b) => b.billed), credit: kept ? 0 : sum(own, (b) => b.credit), achieved,
+          ...progress(achieved, goal, orders), excess: goal ? Math.max(0, round2(achieved - goal)) : 0, past: false, ...decided(d, goal, achieved, slabs),
         });
       }
       if (!only) {
@@ -182,8 +226,8 @@ export async function targetMonths(months: string[], only?: number): Promise<Mon
         const rest = mine.filter((b) => b.csm === null || !seen.has(b.csm));
         if (rest.length)
           rows.push({
-            key: `house-${month}`, user_id: null, name: HOUSE_NAME, month, target: null, billed: sum(rest, (b) => b.billed), credit: sum(rest, (b) => b.credit), achieved: sum(rest, (b) => b.net),
-            percent: null, excess: 0, past: false, ...decided(undefined, null, 0, slabs),
+            key: `house-${month}`, user_id: null, name: HOUSE_NAME, branch: null, month, basis: null, target: null, billed: sum(rest, (b) => b.billed), credit: sum(rest, (b) => b.credit), achieved: sum(rest, (b) => b.net),
+            ...progress(0, null, null), excess: 0, past: false, ...decided(undefined, null, 0, slabs),
           });
       }
     }
@@ -191,6 +235,57 @@ export async function targetMonths(months: string[], only?: number): Promise<Mon
     out.push(...rows.sort((a, b) => last(a) - last(b) || a.name.localeCompare(b.name)));
   }
   return out;
+}
+
+export const DECISIONS = ["BELOW", "OPEN", "AGAIN", "ELIGIBLE", "NOT_ELIGIBLE", "PAID"] as const;
+/** What the Admin narrows the targets by, beside one CSM, on the page and in the Excel file (owner, 2027-01-02). */
+export interface TargetFilter {
+  q?: string;
+  branch?: number;
+  basis?: TargetBasis;
+  reached?: boolean;
+  decision?: (typeof DECISIONS)[number];
+}
+
+/** Where a month's decision stands. Nothing above the rupee target leaves nothing to decide. */
+export function decisionOf(r: MonthRow): (typeof DECISIONS)[number] | null {
+  const s = r.incentive.state;
+  if (r.target === null) return null;
+  if (s === "ELIGIBLE") return r.incentive.changed ? "AGAIN" : s;
+  return s === "PAID" || s === "NOT_ELIGIBLE" ? s : r.excess > 0 ? "OPEN" : "BELOW";
+}
+
+/** The row of those without a target answers a search only: it is no CSM's and has no target. */
+export const matchesTarget = (r: MonthRow, f: TargetFilter): boolean =>
+  (!f.q || `${r.name} ${r.branch?.name ?? ""}`.toLowerCase().includes(f.q.trim().toLowerCase())) &&
+  (!f.branch || r.branch?.id === f.branch) &&
+  (!f.basis || r.basis === f.basis) &&
+  (f.reached === undefined || (r.target !== null && r.reached === f.reached)) &&
+  (!f.decision || decisionOf(r) === f.decision);
+
+const pick = <T extends string>(v: unknown, from: readonly T[]) => from.find((x) => x === v);
+/** The filters in an address, or nothing when none is set. */
+export function targetFilterOf(q: Record<string, unknown>): TargetFilter | undefined {
+  const branch = Number(q.branch);
+  const f: TargetFilter = {
+    q: typeof q.q === "string" && q.q.trim() ? q.q.trim().slice(0, 100) : undefined,
+    branch: Number.isInteger(branch) && branch > 0 ? branch : undefined,
+    basis: pick(q.basis, ["SALARY", "AMOUNT", "ORDERS"] as const),
+    reached: q.reached === "yes" ? true : q.reached === "no" ? false : undefined,
+    decision: pick(q.decision, DECISIONS),
+  };
+  return Object.values(f).some((v) => v !== undefined) ? f : undefined;
+}
+
+export const BASIS_LABEL: Record<TargetBasis, string> = { SALARY: "Salary Times", AMOUNT: "Amount", ORDERS: "Number Of Orders" };
+const DECISION_LABEL: Record<(typeof DECISIONS)[number], string> = { BELOW: "Below Target", OPEN: "Not Decided", AGAIN: "Decide Again", ELIGIBLE: "Eligible", NOT_ELIGIBLE: "Not Eligible", PAID: "Paid" };
+/** The filters in words, for the top of the Excel file. */
+export async function targetFilterNote(f: TargetFilter): Promise<string> {
+  const branch = f.branch ? await prisma.branch.findUnique({ where: { id: f.branch }, select: { name: true } }) : null;
+  return [
+    f.q && `Search: ${f.q}`, branch && `Branch: ${branch.name}`, f.basis && `Target By: ${BASIS_LABEL[f.basis]}`,
+    f.reached !== undefined && (f.reached ? "Target Reached" : "Target Not Reached"), f.decision && `Decision: ${DECISION_LABEL[f.decision]}`,
+  ].filter(Boolean).join("    ");
 }
 
 /** What of a person's paid incentives is still to come back, the oldest month first. */
@@ -215,8 +310,8 @@ export async function owedBack(tx: Prisma.TransactionClient, userId: number) {
 export interface TopClient { client: string; billed: number; last_year: number; bills: number }
 
 /** The clients billed most in a time, after credit notes and before tax, with the same time a year before. */
-export async function topClients(from: string, to: string, csm?: number | null, take = 10): Promise<TopClient[]> {
-  const order: Prisma.OrderWhereInput = csm ? { created_by: csm } : {};
+export async function topClients(from: string, to: string, csm?: number | number[] | null, take = 10): Promise<TopClient[]> {
+  const order: Prisma.OrderWhereInput = csm ? { created_by: Array.isArray(csm) ? { in: csm } : csm } : {};
   const [now, before] = await Promise.all([billsIn(monthSpan(from, to), order), billsIn(monthSpan(addMonths(from, -12), addMonths(to, -12)), order)]);
   const total = (rows: BillRow[]) => {
     const m = new Map<string, { client: string; amount: number; bills: number }>();

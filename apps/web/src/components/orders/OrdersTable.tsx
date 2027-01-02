@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { OrderStageBadge } from "@/components/orders/StatusBadge";
 import { WarrantyOpenTag } from "@/components/orders/RedoTag";
+import { BillTags } from "@/components/billing/BillTags";
 import { STAGE_ORDER, STAGE_STYLES, orderStage } from "@/lib/order-stage";
 import { inr } from "@/lib/format";
 import type { Order } from "@sb-oms/shared-types";
@@ -205,6 +206,7 @@ export function OrdersTable({
                   <div className="grid shrink-0 justify-items-end gap-1">
                     <OrderStageBadge order={o} />
                     <WarrantyOpenTag order={o} />
+                    <BillTags of={o} className="flex-col items-end" />
                   </div>
                 </div>
                 <div className="text-sm text-muted-foreground">
@@ -338,6 +340,7 @@ export function OrdersTable({
                       <div className="flex w-max flex-col items-start gap-1">
                         <OrderStageBadge order={o} />
                         <WarrantyOpenTag order={o} />
+                        <BillTags of={o} className="flex-col" />
                       </div>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{created(o)}</TableCell>

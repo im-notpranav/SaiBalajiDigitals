@@ -1,5 +1,5 @@
 import { prisma } from "../utils/prisma";
-import { attendanceRound } from "./attendance-alerts";
+import { attendanceRound, remindToShare } from "./attendance-alerts";
 import { notifyRole, notifyUser } from "./notifications.service";
 import { closeMissedOvertime, OT_CLOSE_HOURS } from "./overtime";
 
@@ -41,7 +41,7 @@ export async function closeMissedLogouts(now = new Date()): Promise<number> {
 
 let timer: NodeJS.Timeout | null = null;
 
-/** Every 15 minutes: missed logouts, overtime from the punches, and the alerts that are due. */
+/** Every 15 minutes: missed logouts, overtime from the punches, and the alerts that are due. Every minute: whether the day's report is still to be shared, which has its own times. */
 export function startAttendanceTimer() {
   if (timer) return;
   const tick = () =>
@@ -52,4 +52,5 @@ export function startAttendanceTimer() {
   timer = setInterval(tick, 15 * 60_000);
   timer.unref();
   setTimeout(tick, 60_000).unref();
+  setInterval(() => void remindToShare().catch((err) => console.error("[attendance] reminder to share:", err)), 60_000).unref();
 }

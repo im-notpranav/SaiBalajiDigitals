@@ -3,7 +3,7 @@ import { attendanceRound } from "../../src/services/attendance-alerts";
 import { requestPunchOvertime } from "../../src/services/overtime-punches";
 import { as, makeUser, prisma, uniq } from "./helpers";
 
-/** Overtime requests from the punches, and the four attendance alerts (owner, 2027-01-01). */
+/** Overtime requests from the punches, and the attendance alerts (owner, 2027-01-01). */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 let boss: U, ccm: U, pm: U, designer: U, csm: U, paster: U;
@@ -104,10 +104,10 @@ describe("overtime from the punches", () => {
 });
 
 describe("alerts", () => {
-  it("tell the employee the next morning of a missing time out and the third late, once", async () => {
+  it("tell the employee the next morning of a missing time out and the sixth late, once", async () => {
     await punches(dNo, "2027-02-15", "09:30");
-    // The third late counts from the 21st; the 15th is the third here.
-    for (const d of ["2027-02-08", "2027-02-09", "2027-02-15"]) await punches(cNo, d, "10:00", "18:30");
+    // Lates count from the 21st; the 15th is the sixth here, and the third was free.
+    for (const d of ["2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-15"]) await punches(cNo, d, "10:00", "18:30");
     vi.setSystemTime(at("2027-02-16", "07:50"));
     await attendanceRound();
     expect(await told(designer, "No punch out")).toHaveLength(0);
@@ -115,8 +115,8 @@ describe("alerts", () => {
     await attendanceRound();
     await attendanceRound();
     expect(await told(designer, "No punch out")).toMatchObject([{ link: "my-attendance/2027-02-15" }]);
-    expect(await told(csm, "Third late of the month")).toMatchObject([{ link: "my-attendance/2027-02-15", body: expect.stringContaining("absent") }]);
-    expect(await told(ccm, "Third late of the month")).toMatchObject([{ link: `attendance/u${csm.id}/2027-02-15` }]);
+    expect(await told(csm, "Late too often this month")).toMatchObject([{ link: "my-attendance/2027-02-15", body: expect.stringMatching(/your 6th day.*absent/) }]);
+    expect(await told(ccm, "Late too often this month")).toMatchObject([{ link: `attendance/u${csm.id}/2027-02-15` }]);
   });
 
   it("give the office the morning's numbers at 10:30, and not on a Sunday", async () => {
@@ -146,7 +146,8 @@ describe("alerts", () => {
     expect(await roundAt("11:46")).toBe(1);
     await seen("12:00");
     expect(await roundAt("12:31")).toBe(2);
-    await seen("18:10");
-    expect(await roundAt("18:41")).toBe(2);
+    // Nobody is there after office hours.
+    await seen("18:40");
+    expect(await roundAt("19:11")).toBe(2);
   });
 });

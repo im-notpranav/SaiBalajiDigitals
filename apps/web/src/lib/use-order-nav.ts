@@ -231,6 +231,11 @@ export function destinationFor(role: UserRole, link: string): string {
     if (role === "CSM") return `/employee/client-access${focus(a)}`;
     if (isAdminView) return `/admin/approvals?tab=client_access${focus(a, "&")}`;
   }
+  // An item at its low mark (owner, 2027-01-02).
+  if (kind === "stock") {
+    if (role === "INVENTORY_EXECUTIVE") return "/inventory/dashboard?show=low";
+    if (role === "ADMIN" || role === "COST_CONTROL_MANAGER" || role === "ACCOUNTS") return "/stock?show=low";
+  }
   // Payroll (owner, 2026-12-30): the month, one person in it, an advance, or their own pay.
   if (kind === "my-pay" && role !== "CLIENT") return "/my-pay";
   if (role === "ADMIN" || role === "COST_CONTROL_MANAGER" || role === "ACCOUNTS") {
@@ -318,6 +323,7 @@ export function notificationLinkLabel(
     return href.includes("/orders") ? "View order →" : "Open jobs →";
   if (kind === "my-bills") return "Open payments →";
   if (kind === "leave") return "Open leave →";
+  if (kind === "stock") return "Open stock →";
   if (kind === "credit-notes") return "Open credit notes →";
   if (kind === "targets") return "Open targets →";
   if (kind === "my-days" || kind === "csm-attendance" || kind === "attendance" || kind === "my-attendance") return "Open attendance →";

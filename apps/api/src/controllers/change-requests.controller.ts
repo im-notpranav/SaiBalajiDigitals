@@ -10,6 +10,7 @@ import { recordReturn, resolveReturn, returnFailed, sendsBack, tellSentBack } fr
 import { kindOfChange } from "../utils/approval-kinds";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { checkMasterNames, missingNamesBody } from "../utils/lookups";
+import { outwardProblem } from "../utils/outward";
 import { recomputeOrderStatus } from "../utils/order-derive";
 import { CancelError, cancelOrder, cancelProblem } from "../utils/order-cancel";
 import { loadForReopen, reopenOrder, reopenProblem } from "../utils/order-reopen";
@@ -130,6 +131,12 @@ const storeTag = (order: OrderForRequest, id: number) => {
   return s ? `S${String(s.s_no).padStart(2, "0")} ${s.store_name}` : `store #${id}`;
 };
 
+/** The line items a change would put on the order: of its new lines, and of lines changed to another. */
+const newMedia = (order: OrderForRequest, p: LineEditPayload): string[] => [
+  ...(p.items ?? []).filter((i) => !i.id || order.items.find((x) => x.id === i.id)?.media !== i.media).map((i) => i.media),
+  ...(p.new_stores ?? []).flatMap((s) => s.items.map((i) => i.media)),
+];
+
 /** Plain-language lines describing an essential edit against the order as it is now. */
 export function describeLineEdit(order: OrderForRequest, p: LineEditPayload, byPiece: ByPiece): string[] {
   const out: string[] = [];
@@ -222,10 +229,7 @@ async function checkLineEdit(order: OrderForRequest, p: LineEditPayload) {
     ...(p.client_name && p.client_name !== order.client_name ? [{ kind: "CLIENT" as const, name: p.client_name }] : []),
     ...(p.stores ?? []).filter((s) => s.location).map((s) => ({ kind: "LOCATION" as const, name: s.location! })),
     ...(p.new_stores ?? []).map((s) => ({ kind: "LOCATION" as const, name: s.location })),
-    ...(p.items ?? [])
-      .filter((i) => !i.id || order.items.find((x) => x.id === i.id)?.media !== i.media)
-      .map((i) => ({ kind: "MEDIA" as const, name: i.media })),
-    ...(p.new_stores ?? []).flatMap((s) => s.items.map((i) => ({ kind: "MEDIA" as const, name: i.media }))),
+    ...newMedia(order, p).map((name) => ({ kind: "MEDIA" as const, name })),
   ];
   const checked = await checkMasterNames(prisma, names);
   if (checked.missing.length) throw new HttpError(400, "Some names are not in the Master Library.", missingNamesBody(checked.missing));
@@ -260,6 +264,9 @@ export const createChangeRequest = async (req: Request, res: Response) => {
 
     if (input.kind === "LINE_EDIT") {
       await checkLineEdit(order, input.payload);
+      // Asked here and not when it is decided: the Admin may put an outward line item on (owner, 2027-01-02).
+      const outward = await outwardProblem(user.role, newMedia(order, input.payload));
+      if (outward) throw new HttpError(400, outward);
       const lines = describeLineEdit(order, input.payload, await perPieceNames());
       if (lines.length === 0) throw new HttpError(400, "Nothing would change.");
       summary = lines.join("\n");
@@ -780,6 +787,11 @@ async function combineOrders(targetId: number, otherId: number, admin: Actor, re
     }
     await tx.workJob.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     await tx.paymentRequest.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    // What was bought, given out and paid from petty cash for it (owner, 2027-01-02).
+    await tx.purchaseBill.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    await tx.stockMove.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    await tx.pettyEntry.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
+    await tx.pettyMove.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     await tx.orderNote.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     await tx.paymentFollowUp.updateMany({ where: { order_id: other.id }, data: { order_id: target.id } });
     // Money received before any bill goes with the work. An open bill request is asked for again.

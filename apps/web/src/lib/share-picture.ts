@@ -1,3 +1,4 @@
+import { isCentred } from "./centred";
 import { titleCase } from "./title-case";
 
 /**
@@ -56,6 +57,8 @@ export async function drawSheet(p: SheetPicture): Promise<Blob> {
   const width = p.columns.reduce((n, c) => n + c.width, 0) + 2;
   const head = `700 13px ${FONT}`;
   const body = `400 13px ${FONT}`;
+  // The serial and order numbers stand out here as in every table.
+  const strong = p.columns.map((c) => isCentred(c.label));
 
   g.font = head;
   const labels = p.columns.map((c) => wrap(g, titleCase(c.label), c.width - PAD * 2));
@@ -63,7 +66,10 @@ export async function drawSheet(p: SheetPicture): Promise<Blob> {
   g.font = body;
   const rows = p.rows.map((r) => {
     if (r.length === 1) return { cells: [[String(r[0] ?? "")]], height: LH + PAD * 2, across: true };
-    const cells = p.columns.map((c, i) => wrap(g, String(r[i] ?? ""), c.width - PAD * 2));
+    const cells = p.columns.map((c, i) => {
+      g.font = strong[i] ? head : body;
+      return wrap(g, String(r[i] ?? ""), c.width - PAD * 2);
+    });
     return { cells, height: Math.max(...cells.map((l) => l.length)) * LH + PAD * 2, across: false };
   });
   const top = 40 + (p.lines?.length ?? 0) * 20 + 10;
@@ -123,7 +129,8 @@ export async function drawSheet(p: SheetPicture): Promise<Blob> {
       }
       p.columns.forEach((c, i) => {
         g.fillStyle = "#1c2738";
-        cell(r.cells[i]!, x, y, c, r.height);
+        g.font = strong[i] ? head : body;
+        cell(r.cells[i]!, x, y, strong[i] ? { ...c, align: "center" } : c, r.height);
         x += c.width;
       });
     }

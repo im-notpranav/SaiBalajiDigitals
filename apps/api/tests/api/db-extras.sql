@@ -563,7 +563,8 @@ ALTER TABLE "PettyMove" ADD CONSTRAINT "petty_move_amount" CHECK (amount > 0 OR 
 ALTER TABLE "PettyMove" ADD CONSTRAINT "petty_move_entry" CHECK ((kind = 'RECEIVED') = (entry_id IS NULL));
 ALTER TABLE "StockMove" ADD CONSTRAINT "stock_move_total" CHECK (kind = 'ADJUST' OR total > 0);
 ALTER TABLE "PurchaseBill" ADD CONSTRAINT "purchase_amount" CHECK (amount > 0);
-ALTER TABLE "User" ADD CONSTRAINT "user_shift" CHECK ((shift_in IS NULL) = (shift_out IS NULL));
+ALTER TABLE "PersonTiming" ADD CONSTRAINT "person_timing_shift" CHECK ((shift_in IS NULL) = (shift_out IS NULL));
+CREATE TRIGGER trg_person_timing_audit AFTER UPDATE OR DELETE ON "PersonTiming" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_credit_note_line_audit AFTER UPDATE OR DELETE ON "CreditNoteLine" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_petty_entry_audit AFTER UPDATE OR DELETE ON "PettyEntry" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();
 CREATE TRIGGER trg_petty_move_audit AFTER UPDATE OR DELETE ON "PettyMove" FOR EACH ROW EXECUTE FUNCTION fn_audit_row();

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { prisma } from "../utils/prisma";
 import { objectStore } from "../utils/object-store";
 import { detectFileType } from "../utils/payment-files";
+import { ATTENDANCE_GROUPS, isAttendanceGroup } from "../utils/attendance-groups";
 import { askedMonth } from "../utils/attendance-month";
 import { todayIst } from "../utils/report-range";
 import { getSetting } from "../utils/app-settings";
@@ -25,7 +26,7 @@ import { plainNumber } from "../services/bio-people";
 import { daysToFix, unknownNumbers } from "../services/attendance-fixes";
 import { blankDays } from "../services/payroll-month";
 import { staffDays, type StaffDay, type StaffMonth } from "../services/staff-days";
-import { dailyReport, dailyWorkbook, dayReportWorkbook } from "../services/attendance-daily";
+import { dailyReport, dailyWorkbook, dayBlocksWorkbook, dayReportWorkbook, ofGroup } from "../services/attendance-daily";
 import { contentDisposition } from "../utils/payment-files";
 import { dayQuery } from "../utils/validators";
 
@@ -337,7 +338,7 @@ export const attendanceReport = async (req: Request, res: Response) => {
 };
 
 /**
- * GET /api/attendance/to-fix: days without a time out, numbers on the machine that are nobody's, and
+ * GET /api/attendance/to-fix: days without a time out or a time in, numbers on the machine that are nobody's, and
  * for those who see everyone, the working days that say nothing and hold back payroll (owner, 2027-01-01).
  */
 export const attendanceToFix = async (req: Request, res: Response) => {
@@ -394,14 +395,56 @@ const pastDay = (raw: unknown) => {
   return d.data;
 };
 
-/** GET /api/attendance/daily?date=: everyone that day, with who is absent or on leave (2026-12-28). */
+const dateOf = (day: string) => new Date(`${day}T00:00:00Z`);
+
+/**
+ * GET /api/attendance/daily?date=: everyone that day, with who is absent or on leave (2026-12-28);
+ * whether the day's report is shared, and the WhatsApp group of whoever asks (2027-01-02).
+ */
 export const dailyAttendance = async (req: Request, res: Response) => {
   try {
     const day = pastDay(req.query.date);
     await closeMissedLogouts();
-    return res.json({ day, today: todayIst(), ...(await dailyReport(day, csms(req))) });
+    const [report, shared, me] = await Promise.all([
+      dailyReport(day, csms(req)),
+      prisma.attendanceShare.findUnique({ where: { day: dateOf(day) }, select: { shared_at: true, sharer: { select: { name: true } } } }),
+      prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { whatsapp_group_link: true, whatsapp_group_name: true } }),
+    ]);
+    return res.json({
+      day,
+      today: todayIst(),
+      ...report,
+      shared: shared && { at: shared.shared_at, by: shared.sharer?.name ?? null },
+      whatsapp: { link: me.whatsapp_group_link, name: me.whatsapp_group_name },
+    });
   } catch (err) {
     return fail(res, err, "dailyAttendance");
+  }
+};
+
+/** POST /api/attendance/daily/shared { day }: the day's report went to WhatsApp, so the reminders stop. The first one is kept. */
+export const shareDaily = async (req: Request, res: Response) => {
+  try {
+    const day = pastDay(req.body?.day);
+    await prisma.attendanceShare.createMany({ data: [{ day: dateOf(day), shared_by: req.user!.id }], skipDuplicates: true });
+    return res.json({ ok: true });
+  } catch (err) {
+    return fail(res, err, "shareDaily");
+  }
+};
+
+/** GET /api/attendance/daily/blocks/excel?date=&group=: present, absent, late, login and logout missing, of one group or everyone. */
+export const dayBlocksExcel = async (req: Request, res: Response) => {
+  try {
+    const day = pastDay(req.query.date);
+    const raw = req.query.group;
+    if (raw !== undefined && !isAttendanceGroup(raw)) throw new HttpError(400, "Pick a group.");
+    const group = raw ?? null;
+    await closeMissedLogouts();
+    const file = await dayBlocksWorkbook(day, ofGroup(await dailyReport(day, csms(req)), group), group);
+    return sendExcel(res, `Attendance ${group ? `${ATTENDANCE_GROUPS[group]} ` : ""}${day.split("-").reverse().join("-")}.xlsx`, file);
+  } catch (err) {
+    return fail(res, err, "dayBlocksExcel");
   }
 };
 

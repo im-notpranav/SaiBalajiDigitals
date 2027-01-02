@@ -21,6 +21,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
+import { useHoldPage } from "@/lib/keep-page";
 import { askConfirm } from "@/lib/title-case";
 import { orderPage } from "@/lib/use-order-nav";
 import { cn } from "@/lib/utils";
@@ -112,6 +113,7 @@ export function NoteEditor({
   const valid = !!(n.title.trim() || n.body.trim() || n.items.length);
   // One brought here from the top of the window is not saved yet either.
   const changed = own !== initial || rows !== started || !!pending.trim() || (!initial.id && valid);
+  useHoldPage(changed);
   const allowed = () => !save.isPending && (!changed || askConfirm("Discard unsaved changes?"));
   useImperativeHandle(canLeave, () => allowed);
   const dismiss = () => {

@@ -143,6 +143,7 @@ const RULES: Partial<Record<Prisma.ModelName, Rule>> = {
   AttendancePhoto: via("attendance", attendance),
   TrackSession: via("attendance", attendance),
   TrackPoint: via("session", via("attendance", attendance)),
+  PersonTiming: byUser,
   PayProfile: byUser,
   SalaryRate: byUser,
   SalaryAdvance: byUser,

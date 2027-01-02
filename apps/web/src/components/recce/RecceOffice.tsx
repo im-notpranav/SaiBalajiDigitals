@@ -52,6 +52,7 @@ import { rowOpen } from "@/hooks/useRowLink";
 import { friendlyError } from "@/lib/friendly-error";
 import { isReadOnlyRole, useAuth } from "@/lib/auth-store";
 import { EditTaskDialog } from "./RecceTaskUpload";
+import { CloseRecceDialog, ClosedBadge, ClosedLine, ReopenRecce } from "./CloseRecce";
 import { Corrections, DueDate } from "./RecceTaskBits";
 import { InstallBadge, InstallSection, afterStamp } from "./InstallSection";
 import { RecceFiles, saveFile, shareFile } from "./RecceFiles";
@@ -216,7 +217,8 @@ export function RecceOffice() {
   const canQuote = user?.role === "ADMIN" || user?.role === "CSM";
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
-  const [files, setFiles] = useState<"all" | "available" | "cleared">("all");
+  const [show, setShow] = useState<"all" | "waiting" | "closed" | "available" | "cleared">("all");
+  const [closing, setClosing] = useState<RecceRow | null>(null);
   const [page, setPage] = useState(1);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<number | null>(null);
@@ -232,12 +234,13 @@ export function RecceOffice() {
   }, [q]);
 
   const list = useQuery({
-    queryKey: ["recces", "office", { search, files, page }],
+    queryKey: ["recces", "office", { search, show, page }],
     queryFn: () =>
       fetchRecces({
         q: search,
         status: "SUBMITTED",
-        files: files === "all" ? "" : files,
+        files: show === "available" || show === "cleared" ? show : "",
+        order: show === "waiting" || show === "closed" ? show : "",
         page,
         page_size: 50,
       }),
@@ -250,7 +253,7 @@ export function RecceOffice() {
     Paster: (r) => r.creator.name,
     Submitted: { date: (r) => r.submitted_at },
     SFT: { number: (r) => r.total_sft },
-    Order: (r) => r.order?.order_no ?? "Not linked",
+    Order: (r) => r.order?.order_no ?? (r.closed ? "Closed" : "Not linked"),
   });
   const rows = t.rows;
   const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.page_size)) : 1;
@@ -358,17 +361,19 @@ export function RecceOffice() {
           />
         </div>
         <Select
-          value={files}
+          value={show}
           onValueChange={(v) => {
-            setFiles(v as typeof files);
+            setShow(v as typeof show);
             setPage(1);
           }}
         >
-          <SelectTrigger className="h-10 sm:w-64">
+          <SelectTrigger className="h-10 sm:w-64" aria-label="Which Recces to show">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Recces</SelectItem>
+            <SelectItem value="waiting">Waiting for an order</SelectItem>
+            <SelectItem value="closed">Closed without an order</SelectItem>
             <SelectItem value="available">PDF/PPT can be made</SelectItem>
             <SelectItem value="cleared">Photos cleared (details only)</SelectItem>
           </SelectContent>
@@ -444,7 +449,13 @@ export function RecceOffice() {
         <ErrorState error={list.error} onRetry={() => list.refetch()} />
       ) : rows.length === 0 && !t.narrowed ? (
         <div className="surface-panel p-10 text-center text-sm text-muted-foreground">
-          No submitted recces here yet. Pasters submit them from their phones.
+          {search
+            ? "No matching Recces."
+            : show === "closed"
+              ? "No Recce was closed without an order."
+              : show === "waiting"
+                ? "No Recce waits for an order."
+                : "No submitted recces here yet. Pasters submit them from their phones."}
         </div>
       ) : (
         <div className="surface-panel overflow-x-auto">
@@ -487,6 +498,7 @@ export function RecceOffice() {
                   <TableCell>
                     <div className="font-mono text-sm font-semibold">{r.recce_no ?? "–"}</div>
                     <div className="mt-1 flex flex-wrap gap-1">
+                      {r.closed && <ClosedBadge />}
                       <RecceStatusBadge row={r} />
                       <InstallBadge state={r.install} />
                     </div>
@@ -497,6 +509,10 @@ export function RecceOffice() {
                       <NameText>{r.area_name}</NameText> {r.area_is_new && <NewAreaBadge />}
                     </div>
                     <div className="text-xs text-muted-foreground lg:hidden">{r.client_label}</div>
+                    {/* The Order column, where this stands on a computer, is hidden on a phone. */}
+                    <div className="md:hidden">
+                      <OrderState row={r} onClose={setClosing} phone />
+                    </div>
                   </TableCell>
                   <TableCell className="hidden lg:table-cell">{r.client_label}</TableCell>
                   <TableCell className="hidden md:table-cell">
@@ -508,11 +524,7 @@ export function RecceOffice() {
                     <div className="text-xs font-semibold">{r.total_sft.toFixed(2)}</div>
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
-                    {r.order ? (
-                      <span className="font-mono text-sm">{r.order.order_no}</span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">Not linked</span>
-                    )}
+                    <OrderState row={r} onClose={setClosing} />
                   </TableCell>
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     {r.can_make ? (
@@ -593,7 +605,48 @@ export function RecceOffice() {
           }}
         />
       )}
+      {closing && (
+        <CloseRecceDialog
+          id={closing.id}
+          name={[closing.recce_no, closing.store_name].filter(Boolean).join(", ")}
+          onClose={() => setClosing(null)}
+        />
+      )}
       {ready && <ExportReady file={ready} onClose={() => setReady(null)} />}
+    </div>
+  );
+}
+
+/** What became of a recce: its order, why it was closed, or the button that closes it. */
+function OrderState({
+  row: r,
+  onClose,
+  phone,
+}: {
+  row: RecceRow;
+  onClose: (r: RecceRow) => void;
+  phone?: boolean;
+}) {
+  if (r.order) return phone ? null : <span className="font-mono text-sm">{r.order.order_no}</span>;
+  if (r.closed) return <ClosedLine closed={r.closed} />;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {!phone && <span className="text-xs text-muted-foreground">Not linked</span>}
+      {r.may_close && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 px-2.5 text-xs"
+          aria-label={`Close ${r.recce_no ?? "this Recce"} without an order`}
+          onClick={(e) => {
+            // The row under it opens the recce.
+            e.stopPropagation();
+            onClose(r);
+          }}
+        >
+          Close
+        </Button>
+      )}
     </div>
   );
 }
@@ -616,6 +669,7 @@ function RecceDialog({
   const r = recce.data;
   const [orderNo, setOrderNo] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   const link = useMutation({
     mutationFn: (value: string | null) => linkRecceOrder(id, value),
@@ -652,6 +706,7 @@ function RecceDialog({
             <DialogHeader>
               <DialogTitle className="flex flex-wrap items-center gap-2">
                 <span className="font-mono">{r.recce_no}</span>
+                {r.closed && <ClosedBadge />}
                 <RecceStatusBadge row={r} />
                 {r.area_is_new && <NewAreaBadge />}
               </DialogTitle>
@@ -734,7 +789,15 @@ function RecceDialog({
               ))}
             </ul>
 
-            {!readOnly && (
+            {r.closed && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+                <ClosedLine closed={r.closed} />
+                {r.may_close && <ReopenRecce id={r.id} />}
+              </div>
+            )}
+
+            {/* A closed one takes no order until it is opened again. */}
+            {!readOnly && !r.closed && (
               <form
                 className="space-y-1.5 rounded-lg border p-3"
                 onSubmit={(e) => {
@@ -776,7 +839,22 @@ function RecceDialog({
                     </Button>
                   )}
                 </div>
+                {!r.order && r.may_close && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 text-sm">
+                    <span className="text-muted-foreground">No order will come from it?</span>
+                    <Button type="button" size="sm" variant="outline" onClick={() => setClosing(true)}>
+                      Close this Recce
+                    </Button>
+                  </div>
+                )}
               </form>
+            )}
+            {closing && (
+              <CloseRecceDialog
+                id={r.id}
+                name={[r.recce_no, r.store_name].filter(Boolean).join(", ")}
+                onClose={() => setClosing(false)}
+              />
             )}
 
             {admin && (

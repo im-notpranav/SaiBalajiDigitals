@@ -1,5 +1,6 @@
 import { useAddLink, useLinkParam } from "@/hooks/useLinkParam";
 import { useTableTools } from "@/components/common/TableTools";
+import { todayIST } from "@/api/allocation";
 import { useState } from "react";
 import { UserPlus, Search, Loader2 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -71,7 +72,34 @@ const blankUser = {
   extra_roles: [] as string[],
   csm_code: "",
   branch_id: undefined as number | null | undefined,
+  shift_in: "",
+  shift_out: "",
+  shift_from: "",
 };
+
+/** Both times of a person's own timing, or none. */
+const ownTimingOk = (u: { shift_in?: string | null; shift_out?: string | null }) => !u.shift_in === !u.shift_out;
+/** The timing as it is sent: only when it was changed, as a save replaces a change planned for later. */
+const ownTimingToSave = (u: { shift_in?: string | null; shift_out?: string | null; shift_from?: string }, was?: { shift_in?: string | null; shift_out?: string | null }) =>
+  (u.shift_in || null) === (was?.shift_in || null) && (u.shift_out || null) === (was?.shift_out || null) ? {} : { shift_in: u.shift_in || null, shift_out: u.shift_out || null, shift_from: u.shift_from || todayIST() };
+/** The person's own office timing, whatever the role, and the day a change counts from (owner, 2027-01-02). The roles' timing is in Settings. */
+function OwnTimingField({ value, was, onChange }: { value: { shift_in?: string | null; shift_out?: string | null; shift_from?: string }; /** As it was before this edit. */ was?: { shift_in?: string | null; shift_out?: string | null }; onChange: (v: { shift_in?: string; shift_out?: string; shift_from?: string }) => void }) {
+  const [from, to] = [value.shift_in ?? "", value.shift_out ?? ""];
+  const changed = Object.keys(ownTimingToSave(value, was)).length > 0;
+  return (
+    <div className="grid gap-2">
+      <Label>Own attendance timing</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input type="time" aria-label="Own timing: day begins" className="w-32" value={from} onChange={(e) => onChange({ shift_in: e.target.value, shift_out: to })} />
+        <span className="text-sm text-muted-foreground">to</span>
+        <Input type="time" aria-label="Own timing: day ends" className="w-32" value={to} onChange={(e) => onChange({ shift_in: from, shift_out: e.target.value })} />
+        {(from || to) && <Button type="button" size="sm" variant="ghost" onClick={() => onChange({ shift_in: "", shift_out: "" })}>Clear</Button>}
+      </div>
+      {changed && <label className="grid gap-1 text-xs font-medium">Counts from<Input type="date" required min="2027-01-02" className="w-44" value={value.shift_from || todayIST()} onChange={(e) => onChange({ shift_from: e.target.value })} /></label>}
+      <p className={ownTimingOk(value) ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>{!ownTimingOk(value) ? "Give both times, or clear them." : changed ? "Days before this date keep the timing they had. A change planned for later is replaced." : "Optional. Empty: the timing of their role in Settings."}</p>
+    </div>
+  );
+}
 
 /**
  * Combined roles (D16): the person's other roles, ticked in any combination. The main role is
@@ -127,7 +155,7 @@ function BranchField({ value, onChange, head, movingFrom }: { value?: number | n
 const isCsmUser = (u: { role: string; extra_roles?: string[] }) => u.role === "CSM" || !!u.extra_roles?.includes("CSM");
 
 /** The edit form: the row, plus the CSM code box and the code it started with. */
-type EditDraft = UserRow & { csm_code: string; original_csm_code: string; branch_id?: number | null };
+type EditDraft = UserRow & { csm_code: string; original_csm_code: string; original_timing: Pick<UserRow, "shift_in" | "shift_out">; shift_from?: string; branch_id?: number | null };
 
 export function UsersPage() {
   const [q, setQ] = useState("");
@@ -184,6 +212,7 @@ export function UsersPage() {
         email: newUser.email.trim(),
         csm_code: isCsm ? newUser.csm_code.trim().toUpperCase() : null,
         branch_id: branchToSave(newUser),
+        ...ownTimingToSave(newUser),
       });
       // The account exists first; the picture follows, so a failed upload never loses the account.
       const photoError = await applyPhotoDraft(newPhoto, (p) => uploadUserPhoto(user.id, p), () => removeUserPhoto(user.id));
@@ -216,6 +245,7 @@ export function UsersPage() {
         email: (data.email ?? "").trim(),
         whatsapp_opt_out: !!data.whatsapp_opt_out,
         branch_id: branchToSave(data),
+        ...ownTimingToSave(data, data.original_timing),
         ...(codeChanged ? { csm_code: code, replace_csm_code: data.original_csm_code || null } : {}),
         ...(codeRemoved ? { csm_code: null, replace_csm_code: data.original_csm_code } : {}),
       });
@@ -310,7 +340,7 @@ export function UsersPage() {
   });
   const openEdit = (u: UserRow) => {
     const first = u.csmCodes?.[0]?.code ?? "";
-    setEditUser({ ...u, csm_code: first, original_csm_code: first, branch_id: u.branch?.id });
+    setEditUser({ ...u, csm_code: first, original_csm_code: first, original_timing: { shift_in: u.shift_in, shift_out: u.shift_out }, branch_id: u.branch?.id });
     setEditPhoto(KEEP_PHOTO);
     setEditBank(NO_BANK);
     setIsEditDialogOpen(true);
@@ -325,6 +355,7 @@ export function UsersPage() {
     !!newUser.email.trim() &&
     passwordsReady(newUser.password, newUser.confirm) &&
     (!newIsCsm || csmCodeOk(newUser.csm_code)) &&
+    ownTimingOk(newUser) &&
     !bankProblem(newBank);
 
   const editCodes = editUser?.csmCodes ?? [];
@@ -376,6 +407,7 @@ export function UsersPage() {
                   value={newUser.extra_roles ?? []}
                   onChange={(extra_roles) => setNewUser({ ...newUser, extra_roles })}
                 />
+                <OwnTimingField value={newUser} onChange={(v) => setNewUser({ ...newUser, ...v })} />
                 {newIsCsm && (
                   <div className="grid gap-2">
                     <Label htmlFor="nu-csm-code">CSM code</Label>
@@ -472,6 +504,7 @@ export function UsersPage() {
                   value={editUser.extra_roles ?? []}
                   onChange={(extra_roles) => setEditUser({ ...editUser, extra_roles })}
                 />
+                <OwnTimingField value={editUser} was={editUser.original_timing} onChange={(v) => setEditUser({ ...editUser, ...v })} />
               {(editUser.role === "ADMIN" || editUser.extra_roles?.includes("ADMIN")) && (
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={!!editUser.can_manage_client_logins}
@@ -540,7 +573,7 @@ export function UsersPage() {
             <Button variant="outline" onClick={() => { setIsEditDialogOpen(false); setEditPhoto(KEEP_PHOTO); }}>Cancel</Button>
             <Button
               onClick={() => editUser && updateMutation.mutate(editUser)}
-              disabled={updateMutation.isPending || !editUser?.name || !editUser || !usernameOk(editUser.username) || !editUser?.phone?.trim() || !editUser?.email?.trim() || !editCodeOk || !!bankProblem(editBank)}
+              disabled={updateMutation.isPending || !editUser?.name || !editUser || !usernameOk(editUser.username) || !editUser?.phone?.trim() || !editUser?.email?.trim() || !editCodeOk || !ownTimingOk(editUser) || !!bankProblem(editBank)}
             >
               {updateMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save changes

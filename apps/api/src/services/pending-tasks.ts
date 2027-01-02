@@ -3,7 +3,6 @@ import { ATTENDANCE_REQUEST_NAME, attendanceRequestWords } from "../utils/attend
 import { daysToFix } from "./attendance-fixes";
 import { listedPeople } from "./attendance-people";
 import { CSM_DAY_NAME, CSM_LEAVE_WAITING, CSM_STAFF } from "../utils/csm-requests";
-import { backedBy, ownedBy } from "../utils/client-owner";
 import { Prisma, type PaymentRequestStatus } from "@prisma/client";
 import type { AuthUser } from "../middlewares/auth.middleware";
 import { approvalQueue, myApprovals } from "../controllers/approvals.controller";
@@ -18,10 +17,13 @@ import { OPEN_LEAD } from "../utils/leads";
 import { MISSING_RATE } from "../utils/master-rates";
 import { operatorTodo } from "../utils/operator-lines";
 import { prisma } from "../utils/prisma";
+import { AWAITS_ORDER, recceOfCsm } from "../utils/recce";
 import { STORE_LINE, WORKABLE } from "../utils/redo";
 import { FIELD_ROLES, ROLE_LABEL } from "../utils/roles";
 import { dayKey, parseDay, todayIST } from "../utils/work-allocation";
 import { blankDays, monthKey, monthName } from "./payroll-month";
+import { daysToClose } from "./petty-cash";
+import { quantity, seesStockCost, stockBy } from "./inventory";
 
 /**
  * What is waiting on a person in the role they act in (owner, 2026-12-29). Nothing is stored: each
@@ -205,10 +207,8 @@ const RECCE_DAYS = 30;
 function csm(user: AuthUser): Kind[] {
   const today = parseDay(todayIST());
   const asks: Prisma.ClientAccessRequestWhereInput = { owner_id: csmFilter(user.id), status: "PENDING" };
-  const recces: Prisma.RecceWhereInput = {
-    status: "SUBMITTED", order_id: null, submitted_at: { gte: new Date(Date.now() - RECCE_DAYS * DAY_MS) },
-    OR: [{ lead: { csm_user_id: csmFilter(user.id) } }, { client: ownedBy(user.id) }, { client: backedBy(user.id) }],
-  };
+  // One closed without an order waits on nobody (owner, 2027-01-02).
+  const recces: Prisma.RecceWhereInput = { ...AWAITS_ORDER, submitted_at: { gte: new Date(Date.now() - RECCE_DAYS * DAY_MS) }, ...recceOfCsm(user.id) };
   return [
     payments("payments_back", "Payment requests to complete", "/employee/payments", { requested_by: user.id, status: "INFO_REQUESTED" }),
     // The client sees the field team's photos only after this check (owner, 2026-12-30). One row an order.
@@ -370,10 +370,10 @@ const costControl = (): Kind[] => [
   paymentsAt("to_close", "Payments to close", "/cost-control/requests/to-close", "PAID"),
   // Only the Admin approves the right time; Cost Control asks for whoever does not (owner, 2027-01-01).
   {
-    key: "missed_logouts", label: "Days without a time out", to: "/cost-control/attendance?tab=fix",
+    key: "missed_logouts", label: "Days with a missing login or logout", to: "/cost-control/attendance?tab=fix",
     count: async () => (await daysToFix(true)).length,
     list: async () =>
-      (await daysToFix(true)).slice(0, take).map((p) => ({ id: `fix${p.key}-${p.day.day}`, title: p.name, detail: p.day.source === "MACHINE" ? "No punch out" : "No logout", since: new Date(p.day.in_at!), link: "attendance/fix" })),
+      (await daysToFix(true)).slice(0, take).map((p) => ({ id: `fix${p.key}-${p.day.day}`, title: p.name, detail: p.day.cut === "NO_IN" ? "No punch in" : p.day.source === "MACHINE" ? "No punch out" : "No logout", since: new Date((p.day.in_at ?? p.day.out_at)!), link: "attendance/fix" })),
   },
   // Payroll cannot be sent while a working day of anyone says nothing.
   {
@@ -436,6 +436,51 @@ const designer = (): Kind[] => {
       list: async () =>
         (await prisma.order.findMany({ where, orderBy: [{ created_at: "asc" }], take, select: { id: true, order_no: true, client_name: true, creator_name: true, created_at: true } })).map((o) => ({ id: `order${o.id}`, title: o.order_no, client: o.client_name, detail: o.creator_name, since: o.created_at, link: `order/${o.id}` })),
     },
+  ];
+};
+
+/** The stock (owner, 2027-01-02). Names and quantities only: this list shows no money. */
+const inventory = (): Kind[] => [
+  fromRows("stock_low", "Stock that is low", "/inventory/dashboard?show=low", async () => {
+    const items = await prisma.stockItem.findMany({ where: { is_active: true, low_at: { not: null } }, orderBy: { name: "asc" } });
+    const stock = await stockBy(prisma, { item_id: { in: items.map((i) => i.id) } });
+    return items.flatMap((i) => {
+      const have = [...(stock.get(i.id)?.values() ?? [])].reduce((s, n) => s + n, 0);
+      return have <= Number(i.low_at) ? [{ id: `stock${i.id}`, title: i.name, detail: `${quantity(have, i.unit)} left`, since: null, to: `/inventory/dashboard?show=low` }] : [];
+    });
+  }),
+  {
+    key: "purchases_unpaid", label: "Purchase bills not paid", to: "/inventory/purchases?paid=unpaid",
+    count: () => prisma.purchaseBill.count({ where: { paid_on: null } }),
+    list: async () =>
+      (await prisma.purchaseBill.findMany({ where: { paid_on: null }, orderBy: [{ bill_date: "asc" }, { id: "asc" }], take, select: { id: true, bill_no: true, bill_date: true, supplier: { select: { name: true } }, order: orderPick } })).map((b) => ({
+        id: `purchase${b.id}`, title: b.supplier.name, client: b.order && !b.order.is_general ? b.order.client_name : null, detail: words(`Bill ${b.bill_no}`, b.order?.order_no), since: b.bill_date, to: `/inventory/purchases?paid=unpaid&bill=${b.id}`,
+      })),
+  },
+];
+/** Until its cost is set, what an item of stock adds to an order is not known. */
+const stockCosts = (): Kind => ({
+  key: "stock_costs", label: "Stock items without a cost", to: "/stock?show=uncosted",
+  count: () => prisma.stockItem.count({ where: { is_active: true, cost_rate: null } }),
+  list: async () =>
+    (await prisma.stockItem.findMany({ where: { is_active: true, cost_rate: null }, orderBy: { created_at: "asc" }, take, select: { id: true, name: true, created_at: true } })).map((i) => ({ id: `stockcost${i.id}`, title: i.name, since: i.created_at, to: "/stock?show=uncosted" })),
+});
+
+/** A petty cash box (owner, 2027-01-02). It is the person's own book, whatever branch they were in when an entry was made. */
+const pettyCash = (user: AuthUser): Kind[] => {
+  const where: Prisma.PettyEntryWhereInput = { user_id: user.id, closed_at: null };
+  return [
+    {
+      key: "petty_open", label: "Petty cash to settle", to: "/petty/dashboard",
+      count: () => acrossBranches(() => prisma.pettyEntry.count({ where })),
+      list: async () =>
+        (await acrossBranches(() => prisma.pettyEntry.findMany({ where, orderBy: [{ day: "asc" }, { id: "asc" }], take, select: { id: true, person_name: true, category: true, details: true, day: true, order: orderPick } }))).map((e) => ({
+          id: `petty${e.id}`, title: e.person_name, client: e.order && !e.order.is_general ? e.order.client_name : null, detail: words(e.category, e.details, e.order?.order_no), since: e.day, to: `/petty/dashboard?entry=${e.id}`,
+        })),
+    },
+    fromRows("petty_days", "Petty cash days to close", "/petty/dashboard?tab=days", async () =>
+      (await daysToClose(prisma, user.id)).map((d) => ({ id: `pettyday${d}`, title: dmy(parseDay(d)), since: parseDay(d), to: `/petty/dashboard?close=${d}` })),
+    ),
   ];
 };
 
@@ -520,7 +565,7 @@ const TODO: Record<string, string> = {
   photos: "Check the photos so the client can see them.",
   bill_to_ask: "The work is installed. Ask Accounts to make the bill.",
   bills_overdue: "The payment is late. Call the client.",
-  recces: "The recce is finished. Make the order from it.",
+  recces: "The recce is finished. Make the order from it, or close it.",
   leave_cover: "Another CSM is going on leave. Accept or refuse.",
   leave_refused: "The CSM you picked said no. Pick another one.",
   leads: "Call the lead, then write down what they said.",
@@ -542,6 +587,11 @@ const TODO: Record<string, string> = {
   to_close: "Paid. Check the bill, then close the request.",
   jobs: "Go to the site, do the work, then mark the job complete.",
   installs: "Install at the store, then add the photos.",
+  petty_open: "Write how much was spent and what came back.",
+  petty_days: "Count the cash and close the day.",
+  stock_low: "Buy more, then enter the purchase bill.",
+  purchases_unpaid: "Once it is paid, mark it paid with the date and the reference.",
+  stock_costs: "Write what one costs, so orders count it.",
   bills: "You were paid. Add a photo of the bill.",
   designs: "Add the design to each order.",
   missing_standard: "Open the list and fill in the rates.",
@@ -560,7 +610,7 @@ const kindsFor = (user: AuthUser): Kind[] => [sentBack(user), ...roleKinds(user)
 function roleKinds(user: AuthUser): Kind[] {
   if ((FIELD_ROLES as readonly string[]).includes(user.role)) return field(user);
   switch (user.role) {
-    case "ADMIN": return admin(user);
+    case "ADMIN": return seesStockCost(user) ? [...admin(user), stockCosts()] : admin(user);
     case "CSM": return csm(user);
     case "PRODUCTION": return operator(user);
     case "PRODUCTION_MANAGER": return executive();
@@ -568,6 +618,8 @@ function roleKinds(user: AuthUser): Kind[] {
     case "ACCOUNTS": return accounts();
     case "COST_CONTROL_MANAGER": return costControl();
     case "DESIGNER": return designer();
+    case "PETTY_CASH_EXECUTIVE": return pettyCash(user);
+    case "INVENTORY_EXECUTIVE": return inventory();
     case "TELECALLER": return [leads("Leads to give a CSM", "/telecaller/leads", { created_by: user.id, status: "NEW" })];
     default: return [];
   }

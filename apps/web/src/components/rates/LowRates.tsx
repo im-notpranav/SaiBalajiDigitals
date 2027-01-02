@@ -3,10 +3,10 @@ import { SumInput } from "@/components/ui/sum-input";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { formatDistanceToNowStrict } from "date-fns";
+import { format, formatDistanceToNowStrict } from "date-fns";
 import { Inbox, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
-import { decideLowRates, fetchLowRates, rejectLowRates, type LowRateOrder } from "@/api/rateCards";
+import { decideLowRates, fetchLowRates, rejectLowRates, type DecidedLowRate, type LowRateOrder } from "@/api/rateCards";
 import { AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { ClientName } from "@/components/common/ClientName";
 import { Size } from "@/components/common/Size";
@@ -29,16 +29,42 @@ export function LowRates({ onDone }: { onDone: () => void }) {
   const { data, isPending, error, refetch } = useQuery({ queryKey: ["low-rates"], queryFn: fetchLowRates, refetchInterval: 60_000 });
   if (isPending) return <LoadingState />;
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
-  if (!data.orders.length)
-    return <EmptyState icon={Inbox} title="No low rate waiting" description="An order a CSM makes below the allowed rate shows here." />;
   return (
     <div className="grid gap-3">
+      {data.orders.length === 0 && <EmptyState icon={Inbox} title="No low rate waiting" description="An order a CSM makes below the allowed rate shows here." />}
       {data.orders.map((o) => (
         <section key={o.order.id} className="surface-panel p-3 sm:p-4">
           <LowRateReview order={o} decide={decideLowRates} refuse={rejectLowRates} onDone={() => { void refetch(); onDone(); }} link />
         </section>
       ))}
+      {data.decided.length > 0 && <Decided rows={data.decided} />}
     </div>
+  );
+}
+
+/** The last low rates answered, and by whom (owner, 2027-01-02). */
+function Decided({ rows }: { rows: DecidedLowRate[] }) {
+  return (
+    <section className="surface-panel p-3 sm:p-4" aria-labelledby="low-rates-decided">
+      <h2 id="low-rates-decided" className="text-sm font-semibold">Decided</h2>
+      <ul className="mt-2 divide-y border-t text-sm">
+        {rows.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
+            <span className="min-w-0">
+              <Link to="/admin/orders/$id" params={{ id: String(r.order.id) }} className="font-mono font-semibold text-primary underline-offset-4 hover:underline">{r.order.order_no}</Link>
+              <span className="ml-2"><ClientName name={r.order.client_name} /></span>
+              <span className="block text-xs text-muted-foreground"><NameText>{r.media}</NameText>, {r.store}, line {r.s_no}</span>
+            </span>
+            <span className="text-right">
+              <span className="font-medium tabular-nums">{r.asked != null && r.asked !== r.rate && <span className="mr-1.5 text-muted-foreground line-through">{inr(r.asked)}</span>}{inr(r.rate)}</span>
+              <span className={cn("block text-xs", r.approved ? "text-success" : "text-orange-700 dark:text-orange-400")}>
+                {r.approved ? "Approved by" : "Rate changed by"} {r.decided_by?.name ?? "someone no longer here"}{r.decided_at && `, ${format(new Date(r.decided_at), "dd MMM yyyy")}`}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

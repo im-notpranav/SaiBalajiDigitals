@@ -142,8 +142,9 @@ export function LumpSumPage({ admin, viewOnly = false }: { admin: boolean; viewO
         {r.requester && r.requester.id !== r.csm.id ? `, asked by ${r.requester.name}` : ""} ·{" "}
         {format(new Date(r.created_at), "d MMM yyyy")}
       </div>
-      {r.status === "Rejected" && r.decision_note && (
-        <div className="text-xs text-destructive">Admin: {r.decision_note}</div>
+      {r.status === "Approved" && r.decider && <div className="text-xs text-muted-foreground">Approved by {r.decider.name}{r.decided_at && `, ${format(new Date(r.decided_at), "d MMM yyyy")}`}</div>}
+      {r.status === "Rejected" && (r.decider || r.decision_note) && (
+        <div className="text-xs text-destructive">{r.sent_back ? "Sent back" : "Rejected"} by {r.decider?.name ?? "the Admin"}{r.decision_note && `: ${r.decision_note}`}</div>
       )}
       {admin && !viewOnly && r.status === "Requested" && (
         <div data-actions="" className="mt-2 flex flex-wrap gap-2">

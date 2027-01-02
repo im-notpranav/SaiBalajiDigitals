@@ -1,14 +1,14 @@
 import { localityOf } from "../utils/base-city";
 import { PRINTABLE } from "../utils/redo";
-import { writeBook } from "../utils/title-book";
+import { reportWorkbook, rowSheets } from "../services/report-xlsx";
 import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { expenseLabel } from "../utils/expense-labels";
 import { Request, Response } from "express";
-import * as xlsx from "xlsx";
 import type { Role } from "@prisma/client";
 import { payeeName } from "../utils/payment-payees";
 import { nameCashCustomers } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
+import { currentBranch, peopleOf } from "../utils/branch-scope";
 import { withBranchRows } from "../utils/branch-tags";
 import { prisma } from "../utils/prisma";
 import { empCode } from "../utils/emp-code";
@@ -1402,6 +1402,7 @@ async function paymentsReport(r: ReportRange, f: Filters): Promise<Built> {
 // ---------------------------------------------------------------------------------------
 
 async function mastersReport(r: ReportRange): Promise<Built> {
+  const at = currentBranch();
   const [clients, media, areas, orderClients, recentClients, itemMedia, storeLocations, requests, codes, vehicles] = await Promise.all([
     prisma.client.findMany({ orderBy: { name: "asc" } }),
     prisma.media.findMany({ orderBy: { name: "asc" } }),
@@ -1411,7 +1412,8 @@ async function mastersReport(r: ReportRange): Promise<Built> {
     prisma.orderItem.groupBy({ by: ["media"], _count: { _all: true }, _sum: { total_sft: true } }),
     prisma.orderStore.groupBy({ by: ["location"], _count: { _all: true } }),
     prisma.masterNameRequest.findMany({
-      where: { status: "PENDING", waits_for_id: null },
+      // Names asked for in another branch are not for a branch to read.
+      where: { status: "PENDING", waits_for_id: null, ...(at === null ? {} : { requester: peopleOf(at) }) },
       include: { requester: { select: { name: true } } },
       orderBy: { created_at: "asc" },
     }),
@@ -1743,6 +1745,11 @@ async function run(req: Request, res: Response): Promise<(Built & { range: Repor
     res.status(403).json({ message: "You don't have access to this report." });
     return null;
   }
+  // WhatsApp messages and changes are of no branch, so a Branch Manager does not get them (owner, 2027-01-02).
+  if (req.params.tab === "system" && req.user!.overseer === "BRANCH_MANAGER") {
+    res.status(403).json({ message: "This report is about the whole company. Head office sees it." });
+    return null;
+  }
   let range: ReportRange;
   try {
     // No dates named: the financial year picked in the top bar (change list 2026-12-12 B).
@@ -1785,9 +1792,6 @@ export const getReport = async (req: Request, res: Response) => {
   }
 };
 
-/** Excel's own limit, and the characters it refuses in a sheet name. */
-const sheetName = (s: string) => s.replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
-
 /** Head office's files say which branch each order is of. */
 const inBranchRows = (req: Request, rows: Record<string, unknown>[]) => (req.user!.branch_id === null ? withBranchRows(rows) : rows);
 
@@ -1801,7 +1805,7 @@ const TAB_TITLES: Record<string, string> = {
 async function reportFile(req: Request, res: Response): Promise<{ data: Buffer; filename: string; period: string } | null> {
   const built = await run(req, res);
   if (!built) return null;
-  const wb = xlsx.utils.book_new();
+  const tables: Sheet[] = [];
   const short = await shortNames();
   // The Master Library's own list keeps full names; every other sheet reads as the screen does.
   const named = (row: Record<string, unknown>) =>
@@ -1811,17 +1815,11 @@ async function reportFile(req: Request, res: Response): Promise<{ data: Buffer; 
   for (const s of built.sheets) {
     const plain = serializeDecimals(s.rows) as Record<string, unknown>[];
     const rows = req.params.tab === "masters" ? plain : await inBranchRows(req, plain.map(named));
-    const sheet = rows.length ? xlsx.utils.json_to_sheet(rows) : xlsx.utils.aoa_to_sheet([["Nothing in this range."]]);
-    if (rows.length) {
-      sheet["!cols"] = Object.keys(rows[0]!).map((k) => ({
-        wch: Math.min(40, Math.max(k.length, ...rows.slice(0, 200).map((row) => String(row[k] ?? "").length)) + 2),
-      }));
-    }
-    xlsx.utils.book_append_sheet(wb, sheet, sheetName(s.name));
+    tables.push({ name: s.name, rows });
   }
   const now = AS_OF_NOW.has(String(req.params.tab));
   return {
-    data: writeBook(wb),
+    data: await reportWorkbook(rowSheets(tables)),
     filename: `${now ? `${req.params.tab === "pending" ? "pending_orders" : "outstanding"}_${todayIst()}` : `report_${req.params.tab}_${built.range.from}_to_${built.range.to}`}.xlsx`,
     period: now ? todayIst() : `${built.range.from} to ${built.range.to}`,
   };

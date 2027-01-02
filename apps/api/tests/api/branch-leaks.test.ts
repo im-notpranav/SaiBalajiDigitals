@@ -38,8 +38,8 @@ const at = (path: string) => path.replace(/:[a-zA-Z_]+(\([^)]*\))?\??/g, String(
 
 let hyd: number, vja: number;
 let boss: U, vjaCsm: U, vjaPm: U;
-/** The branch roles, and the Branch Head, who sees the most of one branch. */
-const ROLES = [...BRANCH_ROLES, "OPERATIONS_HEAD"] as const;
+/** The branch roles. The Branch Manager among them sees the most of one branch. */
+const ROLES = BRANCH_ROLES;
 const staff = {} as Record<(typeof ROLES)[number], U>;
 /** What the pages send along: without these a route answers 400 and shows nothing either way. */
 let query = "";
@@ -78,7 +78,6 @@ beforeAll(async () => {
   await prisma.branch.update({ where: { id: vja }, data: { is_active: true } });
   boss = await makeUser("ADMIN", { is_super_admin: true });
   for (const role of ROLES) staff[role] = await makeUser(role);
-  await prisma.user.update({ where: { id: staff.OPERATIONS_HEAD.id }, data: { branch_id: hyd } });
 
   const now = new Date();
   const day = new Date(now.toISOString().slice(0, 10));
@@ -242,18 +241,17 @@ describe("the rule itself", () => {
     expect(await told()).toContain(vjaPm.id);
     expect(await told()).not.toContain(staff.OPERATION_MANAGER.id);
 
-    const heads = [await makeUser("OPERATIONS_HEAD"), await makeUser("OPERATIONS_HEAD"), await makeUser("OPERATIONS_HEAD")] as const;
-    await prisma.user.update({ where: { id: heads[0].id }, data: { branch_id: hyd } });
+    // Head office approves. A Branch Manager approves nothing, of the order's branch or another (owner, 2027-01-02).
+    const heads = [await makeUser("BRANCH_MANAGER"), await makeUser("BRANCH_MANAGER"), await makeUser("OPERATIONS_HEAD")] as const;
     await there(heads[1]);
     const { approvers } = await notifyApprovers({ kinds: ["REPRINT"], title: uniq("Approve "), body: "x", orderId: ID });
-    expect(approvers).toEqual(expect.arrayContaining([heads[1].id, heads[2].id]));
-    expect(approvers).not.toContain(heads[0].id);
+    expect(approvers).toContain(heads[2].id);
+    for (const h of [heads[0], heads[1]]) expect(approvers).not.toContain(h.id);
     await prisma.user.updateMany({ where: { id: { in: heads.map((h) => h.id) } }, data: { is_active: false } });
   });
 
   it("keeps a payment's alerts to its branch when head office moves it", async () => {
-    const heads = [await makeUser("OPERATIONS_HEAD"), await makeUser("OPERATIONS_HEAD")] as const;
-    await prisma.user.update({ where: { id: heads[0].id }, data: { branch_id: hyd } });
+    const heads = [await makeUser("BRANCH_MANAGER"), await makeUser("BRANCH_MANAGER")] as const;
     await there(heads[1]);
     const id = ID + 1;
     await prisma.paymentRequest.create({ data: { id, order_id: ID, requested_by: vjaCsm.id, amount: 1, purpose: MARK, bill_details_required: false, route: first(db.PaymentRoute), status: "CCM_REVIEW", idempotency_key: uniq("alerts-"), upi_id: "a@b" } as any });

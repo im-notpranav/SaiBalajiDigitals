@@ -20,7 +20,7 @@ const STATES: { key: GivenState; label: string; look: string }[] = [
 ];
 const FIRST = 5;
 
-/** What the Admin gave, and who has completed, deleted or still has each (owner, 2027-01-01). */
+/** What was given, and who has completed, deleted or still has each (owner, 2027-01-01). An Accountant sees what they gave themself (owner, 2027-01-02). */
 export function JobsGiven({ canWithdraw, onChanged }: { canWithdraw: boolean; onChanged: () => void }) {
   const { data, error, refetch } = useQuery({ queryKey: ["day-sheets", "given"], queryFn: fetchGivenJobs });
   const [all, setAll] = useState(false);

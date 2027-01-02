@@ -18,6 +18,7 @@ import { useAuth } from "@/lib/auth-store";
 import { RESERVED_NUMBERS, checkOrderNo } from "@/lib/order-number";
 import { SheetLinkCard } from "@/components/allocation/SheetLinkCard";
 import { IncentiveSlabsCard } from "@/components/settings/IncentiveSlabsCard";
+import { TimingCard } from "@/components/settings/TimingCard";
 import { TrackingCard } from "@/components/settings/TrackingCard";
 import { FyArchiveCard } from "@/components/settings/FyArchiveCard";
 import { RecceContactsCard, RecceCopyEmailCard, RecceHouseAdminCard } from "@/components/recce/RecceOffice";
@@ -36,7 +37,7 @@ export const Route = createFileRoute("/_portal/admin/settings")({
 const TABS = [
   { key: "orders", label: "Orders", spots: ["order-numbers", "delay-limits", "approval-alerts"] },
   { key: "payments", label: "Payments", spots: ["payment-overdue", "payment-review", "incentive-slabs"] },
-  { key: "field", label: "Field & Recce", spots: ["tracking", "sheet-link", "recce-email", "recce-house"] },
+  { key: "field", label: "Attendance, Field & Recce", spots: ["attendance-timing", "tracking", "sheet-link", "recce-email", "recce-house"] },
   { key: "documents", label: "Printed text", spots: ["quotation-text", "recce-contacts"], adminOnly: true },
   { key: "leads", label: "Leads & requests", spots: ["lead-settings", "ticket-limits"], adminOnly: true },
   { key: "archive", label: "Year archive", spots: ["fy-archive"], superOnly: true },
@@ -197,6 +198,7 @@ function SettingsPage() {
           {isAdmin && <Spot id="incentive-slabs"><IncentiveSlabsCard /></Spot>}
         </>}
         {tab === "field" && <>
+          {isAdmin && <Spot id="attendance-timing"><TimingCard /></Spot>}
           {isAdmin && <Spot id="tracking"><TrackingCard /></Spot>}
           <Spot id="sheet-link"><SheetLinkCard /></Spot>
           {isAdmin && <Spot id="recce-email"><RecceCopyEmailCard /></Spot>}

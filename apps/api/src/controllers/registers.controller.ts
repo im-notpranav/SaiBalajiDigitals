@@ -3,10 +3,11 @@ import { bookFile } from "../services/books-xlsx";
 import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { buildBook, isBook, type Book } from "../services/books";
 import { orderExpenses, orderProfit, profitAndLoss } from "../services/profit";
+import { seesStockCost } from "../services/inventory";
 import { attendanceMonth } from "../utils/attendance-month";
 import { attendanceRegister, closedRegister, isMonth, noteOf, orderLines, orderRegister, orderWhere, receivables, unbilledWork, type Register, type RegisterFilters } from "../services/registers";
 import { workbook } from "../services/styled-xlsx";
-import { addMonths } from "../services/csm-targets";
+import { addMonths, targetFilterNote, targetFilterOf } from "../services/csm-targets";
 import { withBranchBook, withBranchSheets } from "../utils/branch-tags";
 import { fyRangeQuery } from "../utils/fy";
 import { istDay, parseRange, rangeOf, RangeError400, todayIst, type ReportRange } from "../utils/report-range";
@@ -20,7 +21,7 @@ import { whoIs } from "./client-orders.controller";
  * gives the page that view, and the Excel file always has both.
  * Profit & Loss has its own route behind requireSuperAdmin.
  */
-const TITLE = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing", targets: "CSM Targets", review: "CSM Monthly Review", attendance: "Attendance Register", profit: "Profit and Loss" } as const;
+const TITLE = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing", targets: "CSM Targets", review: "CSM Monthly Review", taxinvoices: "Tax Invoice", papers: "Pending 2nd Invoice & GRN", attendance: "Attendance Register", profit: "Profit and Loss" } as const;
 type Name = keyof typeof TITLE;
 
 const filtersOf = (q: Request["query"]): RegisterFilters => {
@@ -45,10 +46,17 @@ const whoIn = (name: string, req: Request) => (name === "orders" && typeof req.q
 type Made = Register & { /** Set where the filters are not those of the address. */ filters?: RegisterFilters; period: string; range: ReportRange | null; month?: string; book?: Book };
 /** The two reports a CSM opens too, for their own figures only (owner, 2026-12-30). */
 const OWN: readonly string[] = ["targets", "review"];
-const scopeOf = (name: string, req: Request): RegisterFilters => (OWN.includes(name) ? { csm: req.user!.role === "CSM" ? req.user!.id : filtersOf(req.query).csm } : filtersOf(req.query));
+/** The two reports about bills: the Accountant's too, and a CSM's for their own orders (owner, 2027-01-02). */
+const BILLS: readonly string[] = ["taxinvoices", "papers"];
+const scopeOf = (name: string, req: Request): RegisterFilters => {
+  if (BILLS.includes(name)) return { ...filtersOf(req.query), ...(req.user!.role === "CSM" ? { csm: req.user!.id } : {}) };
+  if (!OWN.includes(name)) return filtersOf(req.query);
+  if (req.user!.role === "CSM") return { csm: req.user!.id };
+  return { csm: filtersOf(req.query).csm, ...(name === "targets" ? { target: targetFilterOf(req.query) } : {}) };
+};
 async function build(name: Name, req: Request, forExcel: boolean): Promise<Made> {
   const made = await register(name, req, forExcel);
-  if (!isBook(name) || !(forExcel || req.query.view || OWN.includes(name))) return made;
+  if (!isBook(name) || !(forExcel || req.query.view || OWN.includes(name) || BILLS.includes(name))) return made;
   const f = scopeOf(name, req);
   // What the free work cost to make is the Super Admin's alone, on the page and in the file.
   // The banks are the whole company's, so a Branch Manager does not get them.
@@ -77,9 +85,10 @@ async function register(name: Name, req: Request, forExcel: boolean): Promise<Ma
   }
   if (name === "unbilled") return { ...(await unbilledWork(f)), period: todayIst(), range: null };
   if (name === "receivables") return { ...(await receivables(f)), period: todayIst(), range: null };
+  if (name === "papers") return { data: {}, sheets: [], period: todayIst(), range: null };
   const range = parseRange(fyRangeQuery(req.query, req.fy));
   const period = `${range.from} to ${range.to}`;
-  if (name === "loss" || name === "expenses" || name === "printing" || name === "targets") return { data: {}, sheets: [], period, range };
+  if (name === "loss" || name === "expenses" || name === "printing" || name === "targets" || name === "taxinvoices") return { data: {}, sheets: [], period, range };
   const made = await (name === "orders" ? orderRegister(range, f, forExcel) : name === "closed" ? closedRegister(range, f) : profitAndLoss(range, f));
   return { ...made, period, range };
 }
@@ -92,7 +101,8 @@ const KEPT: Partial<Record<string, Record<string, string>>> = {
   closed: { "Closed orders": "Payments And Write Offs", "By month": "By Month" },
 };
 
-const isOpenTo = (req: Request, name: Name) => (OWN.includes(name) && req.user!.role === "CSM") || req.user!.role === "ADMIN" && !(name === "attendance" && req.user!.overseer === "OPERATIONS_HEAD");
+const isOpenTo = (req: Request, name: Name) =>
+  (OWN.includes(name) && req.user!.role === "CSM") || (BILLS.includes(name) && ["CSM", "ACCOUNTS"].includes(req.user!.role)) || req.user!.role === "ADMIN" && !(name === "attendance" && req.user!.overseer === "OPERATIONS_HEAD");
 
 /** The Excel file of a register. */
 async function fileOf(name: Name, made: Made, req: Request): Promise<{ data: Buffer; filename: string }> {
@@ -103,7 +113,8 @@ async function fileOf(name: Name, made: Made, req: Request): Promise<{ data: Buf
   const sheets = headOffice ? await withBranchSheets(made.sheets, name === "orders") : made.sheets;
   if (!made.book || !isBook(name)) return { data: await workbook(sheets), filename };
   const book = headOffice ? await withBranchBook(made.book, name === "orders") : made.book;
-  const note = `${made.month ? `Month: ${made.month.split("-").reverse().join("-")}    ` : ""}${await noteOf(made.filters ?? scopeOf(name, req), made.range ?? undefined)}`;
+  const { target } = scopeOf(name, req);
+  const note = `${made.month ? `Month: ${made.month.split("-").reverse().join("-")}    ` : ""}${await noteOf(made.filters ?? scopeOf(name, req), made.range ?? undefined)}${target ? `    ${await targetFilterNote(target)}` : ""}`;
   const kept = KEPT[name] ?? {};
   return { data: await bookFile(name, book, note, sheets.flatMap((sheet) => (kept[sheet.name] ? [{ name: kept[sheet.name]!, sheet }] : []))), filename };
 }
@@ -168,4 +179,4 @@ const one = (load: (id: number, req: Request) => Promise<unknown>) => async (req
 export const getRegisterOrder = one((id) => orderLines(id));
 export const getProfitOrder = one((id) => orderProfit(id));
 /** The production cost and the profit in it go to the Super Admin only. */
-export const getOrderExpenses = one((id, req) => orderExpenses(id, req.user!.is_super_admin && !req.user!.view_only));
+export const getOrderExpenses = one((id, req) => orderExpenses(id, req.user!.is_super_admin && !req.user!.view_only, seesStockCost(req.user!)));

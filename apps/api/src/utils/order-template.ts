@@ -8,6 +8,7 @@ import { lineMoney } from "./line-money";
 import { redoUnbilled } from "./redo";
 import { REDO_LABEL } from "./order-redo";
 import { itemAdjustment, itemBillable } from "./order-totals";
+import { outwardMessage } from "./outward";
 import { emptyLookup, missingFrom, spellerOf, type MasterLookup, type MasterName, type RejectedRow } from "./lookups";
 
 /**
@@ -168,6 +169,8 @@ export function parseOrderTemplate(
   byPiece: (name: string) => boolean = () => false,
   /** Which locations are Out of Base City, and what the transportation line item is called. */
   trips: { isFar: (location: string) => boolean; name: string } = { isFar: () => false, name: "Transportation" },
+  /** The line items this person may not put on an order, as they are given out from stock. */
+  isOutward: (name: string) => boolean = () => false,
 ): { orders: TemplateOrder[]; held: HeldOrder[]; errors: TemplateError[]; rejected: RejectedRow[]; fileError?: string; header_row?: number; cols?: Record<string, number> } {
   let rows: unknown[][];
   let firstRowNumber = 1;
@@ -278,6 +281,7 @@ export function parseOrderTemplate(
     const before = errors.length;
     if (!media) fail("Missing Media.", "media");
     const spelled = spell("MEDIA", media);
+    if (media && isOutward(spelled)) fail(outwardMessage([spelled]), "media");
     const per_piece = byPiece(spelled);
     // An item charged by the piece may leave both sizes empty.
     const blank = (k: string) => String(r[at[k]!] ?? "").trim() === "" || number(r[at[k]!]) === 0;

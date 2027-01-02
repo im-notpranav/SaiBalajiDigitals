@@ -33,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AdjustmentFigure, figureOf, OrderAdjustmentsPanel } from "./OrderAdjustments";
 import { ChangeRequestsPanel, ReprintForm } from "./RequestChange";
 import { OrderBillAsk, OrderBills } from "@/components/billing/BillRequests";
+import { BillTags } from "@/components/billing/BillTags";
 import { OrderBillingPanel } from "./OrderBillingPanel";
 import { seesAsAdmin } from "@/lib/auth-store";
 import { Link } from "@tanstack/react-router";
@@ -490,9 +491,18 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
     );
   };
 
-  /** A rate below the allowed one that still waits: the order goes on, its bill does not (2026-12-28). */
+  /**
+   * A rate below the allowed one that still waits: the order goes on, its bill does not (2026-12-28).
+   * Once decided, who decided it (owner, 2027-01-02).
+   */
   const lowRateTag = (item: OrderItem) =>
-    item.low_rate_state === "PENDING" && (
+    item.low_rate_state === "APPROVED" || item.low_rate_state === "CHANGED" ? (
+      item.low_rate_decider && (
+        <span className="block whitespace-nowrap text-xs text-muted-foreground" title={item.low_rate_asked != null ? `The CSM typed ${inr(item.low_rate_asked)}` : undefined}>
+          {item.low_rate_state === "APPROVED" ? "Low rate approved by" : "Rate changed by"} {item.low_rate_decider.name}
+        </span>
+      )
+    ) : item.low_rate_state === "PENDING" && (
       <span className="block whitespace-nowrap text-xs font-medium text-orange-600 dark:text-orange-400" title={`Below the allowed rate.${item.low_rate_reason ? ` Reason: ${item.low_rate_reason}.` : ""} The order's bill waits until this is approved.`}>
         Waits for approval
       </span>
@@ -747,6 +757,7 @@ export function OrderDetail({ order, actions, related, userRole, currentUserId }
           <div className="flex flex-wrap items-center gap-2">
             <OrderNotesButton orderId={order.id} orderNo={order.order_no} count={order.notes_count} size="sm" />
             <WarrantyOpenTag order={order} />
+            <BillTags of={order} />
             <OrderStageBadge order={order} />
           </div>
         </div>

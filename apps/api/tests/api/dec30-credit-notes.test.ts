@@ -50,7 +50,7 @@ describe("the way of a credit note", () => {
   it("lets only the order's CSM ask, and never twice over the bill", async () => {
     const { bill } = await billed();
     expect((await ask(other, bill.id, 10)).status).toBe(403);
-    expect((await ask(accounts, bill.id, 10)).status).toBe(403);
+    expect((await ask(ops, bill.id, 10)).status).toBe(403);
     expect((await ask(csm, bill.id, 700)).status).toBe(201);
     const over = await ask(csm, bill.id, 400);
     expect(over.status).toBe(400);

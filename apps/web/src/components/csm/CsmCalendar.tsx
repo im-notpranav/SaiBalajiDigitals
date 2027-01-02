@@ -18,7 +18,7 @@ const KINDS: CsmDayStatus[] = ["PRESENT", "HALF_DAY", "ABSENT", "NO_LOGIN", "ON_
 export function CsmCalendar({ today, days, name, who, openDay, dailyLogin }: { today: string; days: CsmDay[]; name: string; who?: Pick<StaffPerson, "key" | "user_id">; openDay?: string; dailyLogin: boolean }) {
   const [open, setOpen] = useState<string | null>(openDay ?? null);
   const shown = days.find((d) => d.day === open);
-  const has = (d: CsmDay) => !!d.in_at || d.status === "ABSENT" || d.asked || !!d.corrected || d.logins.length > 0 || d.visits.length > 0 || d.no_uniform || !!d.cover;
+  const has = (d: CsmDay) => !!d.in_at || !!d.out_at || d.status === "ABSENT" || d.asked || !!d.corrected || d.logins.length > 0 || d.visits.length > 0 || d.no_uniform || !!d.cover;
   return (
     <div className="surface-panel p-2 sm:p-4">
       <ul className="mb-3 flex flex-wrap gap-1.5" aria-label="What the colours mean, with the number of days">

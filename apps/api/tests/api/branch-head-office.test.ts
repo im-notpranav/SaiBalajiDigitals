@@ -5,7 +5,7 @@ import request from "supertest";
 import app from "../../src/app";
 import { addMasters, as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 
-/** Head office over the branches: the picker, the tags, the Branch Head, and Profit & Loss by branch (owner, 2026-12-29). */
+/** Head office over the branches: the picker, the tags, the Branch Manager, and Profit & Loss by branch (owner, 2026-12-29). */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 const HYD = 1;
@@ -40,11 +40,12 @@ beforeAll(async () => {
   [boss, admin, accounts, ccm, head] = [await makeUser("ADMIN", { is_super_admin: true }), await makeUser("ADMIN"), await makeUser("ACCOUNTS"), await makeUser("COST_CONTROL_MANAGER"), await makeUser("OPERATIONS_HEAD")];
   await addMasters({ clients: [client], media: [flex] });
   await prisma.media.update({ where: { name: flex }, data: { standard_rate: 5 } });
-  const branches = await prisma.branch.findMany({ orderBy: { id: "asc" } });
+  // The other files may leave branches of their own in the shared database.
+  const branches = await prisma.branch.findMany({ where: { code: { in: ["HYD", "VJA", "BLR"] } }, orderBy: { id: "asc" } });
   vja = branches.find((b) => b.code === "VJA")!.id;
   blr = branches.find((b) => b.code === "BLR")!.id;
   for (const id of [vja, blr]) expect((await as(boss).post(`/api/branches/${id}/open`)).status).toBe(200);
-  vjaHead = await inBranch("OPERATIONS_HEAD", vja);
+  vjaHead = await inBranch("BRANCH_MANAGER", vja);
   for (const b of branches) {
     const [csm, pm, exec, operator] = [await inBranch("CSM", b.id), await inBranch("OPERATION_MANAGER", b.id), await inBranch("PRODUCTION_MANAGER", b.id), await inBranch("PRODUCTION", b.id)];
     const machine = (await prisma.machine.create({ data: { name: uniq("Printer "), branch_id: b.id } })).id;
@@ -163,17 +164,19 @@ describe("the branch tag", () => {
   });
 });
 
-describe("the Branch Head", () => {
-  it("is an Operations Head put in a branch, on the form", async () => {
-    const body = { name: "Branch Head", username: uniq("BH").toUpperCase(), password: "Secret#123", phone: "9876543210", email: "bh@example.com", role: "OPERATIONS_HEAD" };
+describe("the Branch Manager (owner, 2027-01-02)", () => {
+  it("is a role of its own, always in a branch", async () => {
+    const body = { name: "Branch Manager", username: uniq("BM").toUpperCase(), password: "Secret#123", phone: "9876543210", email: "bm@example.com", role: "BRANCH_MANAGER" };
     const made = await as(boss).post("/api/users").send({ ...body, branch_id: vja });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect(made.body.branch_id).toBe(vja);
     const { password: _p, ...saved } = body;
-    expect((await as(boss).put(`/api/users/${made.body.id}`).send({ ...saved, branch_id: null })).body.branch_id).toBeNull();
+    expect((await as(boss).put(`/api/users/${made.body.id}`).send({ ...saved, branch_id: null })).body.branch_id).not.toBeNull();
+    // The Operations Head is head office's again, and takes no branch.
+    await expect(prisma.user.update({ where: { id: head.id }, data: { branch_id: vja } }).then((u) => u.branch_id)).resolves.toBeNull();
   });
 
-  it("sees its own branch's money, and no page about the whole company", async () => {
+  it("sees its own branch's orders and reports with their amounts, and no page about the whole company", async () => {
     const seen = (await as(vjaHead).get(`/api/reports/register/orders?from=${today()}&to=${today()}`)).body.rows.map((r: any) => r.order_no);
     expect(seen).toContain(orders.get("VJA")!.order_no);
     expect(seen).not.toContain(orders.get("HYD")!.order_no);
@@ -181,21 +184,38 @@ describe("the Branch Head", () => {
       expect((await as(vjaHead).get(url)).status, url).toBe(403);
       expect((await as(head).get(url)).status, url).toBe(200);
     }
+    const order = await as(vjaHead).get(`/api/orders/${orders.get("VJA")!.id}`);
+    expect(order.status).toBe(200);
+    expect(JSON.stringify(order.body)).toContain("10000");
+    expect((await as(vjaHead).get(`/api/orders/${orders.get("HYD")!.id}`)).status).toBe(404);
   });
 
-  it("approves its branch's requests, but not clients, line items or rates", async () => {
-    const kinds = async (u: U) => (await as(u).get("/api/approvals/queue")).body.kinds.map((k: any) => k.key);
-    expect(await kinds(head)).toEqual(expect.arrayContaining(["REPRINT", "NEW_CLIENT", "LINE_ITEM", "RATE_CARD"]));
-    const own = await kinds(vjaHead);
-    expect(own).toContain("REPRINT");
-    for (const k of ["NEW_CLIENT", "LINE_ITEM", "RATE_CARD"]) expect(own).not.toContain(k);
+  it("gets the overview of its branch, and never the profit", async () => {
+    const [mine, whole] = [await as(vjaHead).get("/api/dashboard/ops-head"), await as(head).get("/api/dashboard/ops-head")];
+    expect(mine.status, JSON.stringify(mine.body)).toBe(200);
+    const paid = (r: typeof mine) => r.body.pipeline.reduce((n: number, p: any) => n + p.count, 0);
+    expect(paid(mine)).toBeGreaterThan(0);
+    expect(paid(mine)).toBeLessThan(paid(whole));
+    expect((await as(vjaHead).get(`/api/reports/profit?from=${today()}&to=${today()}`)).status).toBe(403);
+  });
 
-    const ask = (csm: U) => prisma.masterNameRequest.create({ data: { kind: "LOCATION", name: uniq("New area "), requested_by: csm.id } });
-    const [here, there] = [await ask(teams[1]!.csm), await ask(teams[0]!.csm)];
-    const waiting = (await as(vjaHead).get("/api/approvals/queue")).body.requests.filter((r: any) => r.source === "name").map((r: any) => r.id);
-    expect(waiting).toContain(here.id);
-    expect(waiting).not.toContain(there.id);
-    expect((await as(vjaHead).post(`/api/approvals/name/${there.id}/reject`).send({ note: "Not ours" })).status).toBe(404);
+  it("approves nothing, even when the super admin once allowed it", async () => {
+    await prisma.approvalPermission.create({ data: { user_id: vjaHead.id, kind: "REPRINT", allowed: true } });
+    const queue = await as(vjaHead).get("/api/approvals/queue");
+    expect(queue.body.kinds ?? []).toEqual([]);
+    const ask = await prisma.masterNameRequest.create({ data: { kind: "LOCATION", name: uniq("New area "), requested_by: teams[1]!.csm.id } });
+    for (const what of ["approve", "reject"]) expect((await as(vjaHead).post(`/api/approvals/name/${ask.id}/${what}`).send({ note: "Ours" })).status, what).toBe(403);
+    expect((await prisma.masterNameRequest.findUniqueOrThrow({ where: { id: ask.id } })).status).toBe("PENDING");
+    const kinds = (await as(head).get("/api/approvals/queue")).body.kinds.map((k: any) => k.key);
+    expect(kinds).toEqual(expect.arrayContaining(["REPRINT", "NEW_CLIENT", "LINE_ITEM", "RATE_CARD"]));
+  });
+
+  it("changes nothing of an order", async () => {
+    const id = orders.get("VJA")!.id;
+    for (const r of [as(vjaHead).post("/api/orders").send({}), as(vjaHead).put(`/api/orders/${id}`).send({}), as(vjaHead).post(`/api/orders/${id}/payments`).send({ amount: 1, paid_on: today() })]) expect((await r).status).toBe(403);
+    const note = await as(vjaHead).post(`/api/orders/${id}/notes`).send({ body: "Seen by the branch" });
+    expect(note.status, JSON.stringify(note.body)).toBe(201);
+    expect((note.body.note ?? note.body).author_role).toBe("BRANCH_MANAGER");
   });
 });
 
@@ -253,7 +273,7 @@ describe("opening and closing", () => {
     expect(shut.status).toBe(409);
     expect(shut.body.message).toBe("Bangalore still has 4 staff. Move or finish them first.");
     const needs = (await as(admin).get("/api/branches")).body.branches.find((b: any) => b.id === blr).needs;
-    expect(needs).toEqual(expect.arrayContaining(["Branch Head", "a machine for each line item it makes"]));
+    expect(needs).toEqual(expect.arrayContaining(["Branch Manager", "a machine for each line item it makes"]));
     expect(needs).not.toContain("CSM");
 
     await prisma.user.updateMany({ where: { branch_id: blr }, data: { is_active: false } });

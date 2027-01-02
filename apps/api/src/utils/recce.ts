@@ -54,6 +54,20 @@ export function recceScope(a: RecceActor): Prisma.RecceWhereInput {
   return { OR: [{ created_by: a.id }, { install: { members: { some: { user_id: a.id } } } }] };
 }
 
+/**
+ * The recces that are this CSM's own work: of their leads, and of the clients they own or back up.
+ * Of a client nobody owns every CSM may look, but the recce waits on none of them.
+ */
+export const recceOfCsm = (csmId: number): Prisma.RecceWhereInput => ({
+  OR: [{ lead: { csm_user_id: csmFilter(csmId) } }, { client: ownedBy(csmId) }, { client: backedBy(csmId) }],
+});
+
+/** Why a recce is closed without an order (owner, 2027-01-02). */
+export const CLOSE_REASONS = ["Client Not Interested", "Not Required", "Done Elsewhere", "Other"] as const;
+
+/** Submitted, no order made from it, and not closed: what a CSM still has to turn into an order. */
+export const AWAITS_ORDER = { status: "SUBMITTED", order_id: null, closed_at: null } satisfies Prisma.RecceWhereInput;
+
 /* ------------------------------------------------------------------ numbers */
 
 /** The next recce number for this financial year: RCE260001, RCE260002 ... */

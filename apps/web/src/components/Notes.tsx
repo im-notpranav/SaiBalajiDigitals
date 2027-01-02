@@ -25,8 +25,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth-store";
+import { useHoldPage } from "@/lib/keep-page";
 import { cn } from "@/lib/utils";
 import { NotesWindow } from "./NotesWindow";
+import { LookSwitch, useLook } from "./notes/LookSwitch";
 import {
   blank,
   emptyDraft,
@@ -39,6 +41,7 @@ import {
 import { NoteGrid, NoteSections } from "./notes/NoteCard";
 import { NoteEditor } from "./notes/NoteEditor";
 import { QuickAdd } from "./notes/QuickAdd";
+import { SimpleList } from "./notes/SimpleList";
 
 /** A new list opens with its first box ready. */
 const blankList: Note = { ...blank, items: [{ text: "", done: false }] };
@@ -81,6 +84,9 @@ export function QuickNote() {
   const [search, setSearch] = useState("");
   const [trash, setTrash] = useState(false);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
+  // Typed and not saved yet, also while the window is away.
+  useHoldPage(!!(draft.title.trim() || draft.text.trim() || draft.items.length));
+  const [look, setLook] = useLook();
   const canLeave = useRef<() => boolean>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const toggle = () => setMode(mode === "open" ? "minimised" : "open");
@@ -100,7 +106,9 @@ export function QuickNote() {
   const notes = useNotes(mode === "open");
   const all = useSteadyOrder((mode !== "closed" && notes.data?.notes) || []);
   const visible = all.filter(
-    (n) => (trash ? n.trashed : !n.trashed && !n.archived) && matches(n, search),
+    (n) =>
+      (trash ? n.trashed : !n.trashed && !n.archived && (look !== "todo" || n.items.length > 0)) &&
+      matches(n, search),
   );
   const thrown = all.filter((n) => n.trashed).length;
   const due = data?.due ?? 0;
@@ -145,17 +153,20 @@ export function QuickNote() {
             <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col" data-no-save="">
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 [scrollbar-width:thin]">
                 {!trash && <QuickAdd draft={draft} setDraft={setDraft} openFull={setActive} />}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {trash && (
                     <Button variant="outline" onClick={() => setTrash(false)}>
                       <ArrowLeft aria-hidden /> Notes
                     </Button>
                   )}
-                  <SearchBox
-                    label={trash ? "Search the trash" : "Search notes"}
-                    value={search}
-                    onChange={setSearch}
-                  />
+                  <div className="flex min-w-44 flex-1">
+                    <SearchBox
+                      label={trash ? "Search the trash" : "Search notes"}
+                      value={search}
+                      onChange={setSearch}
+                    />
+                  </div>
+                  {!trash && <LookSwitch look={look} onChange={setLook} />}
                 </div>
                 {notes.isError ? (
                   <Button variant="outline" onClick={() => notes.refetch()}>
@@ -169,10 +180,14 @@ export function QuickNote() {
                       ? "No matching notes"
                       : trash
                         ? EMPTY.trash
-                        : "No notes yet. Write one above."}
+                        : look === "todo"
+                          ? NO_LISTS
+                          : "No notes yet. Write one above."}
                   </p>
                 ) : trash ? (
                   <NoteGrid notes={visible} open={setActive} className={WINDOW_GRID} />
+                ) : look === "simple" ? (
+                  <SimpleList notes={visible} open={setActive} />
                 ) : (
                   <NoteSections notes={visible} open={setActive} className={WINDOW_GRID} />
                 )}
@@ -232,6 +247,7 @@ const EMPTY: Record<View, string> = {
   archive: "Nothing in the archive.",
   trash: "The trash is empty.",
 };
+const NO_LISTS = "No to-do lists yet.";
 const BOARD_GRID = "sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4";
 
 function Board({ reminders }: { reminders: boolean }) {
@@ -246,12 +262,15 @@ function Board({ reminders }: { reminders: boolean }) {
     if (n.archived) return view === "archive";
     return view === "notes" || (view === "shared" && (!n.mine || n.shares.length > 0));
   };
-  const rows = all.filter((n) => inView(n) && matches(n, search));
+  const [look, setLook] = useLook();
+  const away = view === "archive" || view === "trash";
+  const rows = all.filter(
+    (n) => inView(n) && (away || look !== "todo" || n.items.length > 0) && matches(n, search),
+  );
   if (view === "reminders") rows.sort((a, b) => Date.parse(a.reminder!) - Date.parse(b.reminder!));
   const due = all.filter(
     (n) => !n.trashed && n.reminder && Date.parse(n.reminder) <= Date.now(),
   ).length;
-  const away = view === "archive" || view === "trash";
   return (
     <>
       <PageHeader
@@ -281,7 +300,7 @@ function Board({ reminders }: { reminders: boolean }) {
       ) : (
         <PageTabs
           label="Notes"
-          className="flex-row items-end justify-between"
+
           tabs={[
             { key: "notes", label: "Notes" },
             { key: "reminders", label: "Reminders", count: due },
@@ -290,6 +309,8 @@ function Board({ reminders }: { reminders: boolean }) {
           value={view}
           onChange={(v: View) => setView(v)}
           aside={
+            <>
+            <LookSwitch look={look} onChange={setLook} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm">
@@ -305,6 +326,7 @@ function Board({ reminders }: { reminders: boolean }) {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            </>
           }
         />
       )}
@@ -315,8 +337,10 @@ function Board({ reminders }: { reminders: boolean }) {
       ) : !rows.length ? (
         <div className="py-16 text-center text-muted-foreground">
           <StickyNote className="mx-auto mb-3" size={32} aria-hidden />
-          {search ? "No matching notes" : EMPTY[view]}
+          {search ? "No matching notes" : look === "todo" && view === "notes" ? NO_LISTS : EMPTY[view]}
         </div>
+      ) : look === "simple" && !away ? (
+        <SimpleList notes={rows} open={setActive} />
       ) : view === "notes" ? (
         <NoteSections notes={rows} open={setActive} className={BOARD_GRID} />
       ) : (

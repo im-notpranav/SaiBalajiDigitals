@@ -9,6 +9,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/layout/PageSt
 import { SentBackNote } from "@/components/approvals/SentBackNote";
 import type { Again } from "@/api/sentBack";
 import { Panel } from "@/components/reports/parts";
+import { DecidedBy } from "@/components/attendance/DecidedBy";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -97,7 +98,7 @@ function LeaveRow({ l }: { l: CsmLeave }) {
         <p className="font-semibold">{l.mine ? between(l) : `${l.user.name}, ${between(l)}`}{l.urgent && <span className="ml-2 rounded bg-orange-600 px-1.5 py-0.5 text-xs text-white">Urgent</span>}{l.now && <span className="ml-2 text-xs text-violet-700 dark:text-violet-300">Now</span>}</p>
         {l.mine && l.cover && <p className="text-muted-foreground">{l.cover.name} covers the work{l.cover_note && <>: <span className="as-typed">{l.cover_note}</span></>}</p>}
         <p className="as-typed break-words text-xs text-muted-foreground">{l.reason}</p>
-        {l.decision_note && <p className="as-typed text-xs">{l.decider?.name}: {l.decision_note}</p>}
+        <DecidedBy of={l} />
       </div>
       <LeavePill of={l} />
       <div data-actions="" className="flex flex-wrap gap-2">

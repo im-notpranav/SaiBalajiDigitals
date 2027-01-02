@@ -10,13 +10,13 @@ export const firstOpenDay = (today = todayIST()) =>
   dayKey(monthSpan(attendanceMonth(addDays(dayKey(monthSpan(attendanceMonth(today)).from), -1))).from);
 
 /**
- * Days with a time in and no time out, this month and the last, that nobody has asked about yet
- * (owner, 2027-01-01). Each is a half day until the Admin approves the right times.
+ * Days with one of the two times missing, this month and the last, that nobody has asked about yet
+ * (owner, 2027-01-01; a missing time in since 2027-01-02). Each is a half day until the Admin approves the right times.
  */
 export async function daysToFix(csms: boolean) {
   const people = await staffDays(parseDay(firstOpenDay()), parseDay(addDays(todayIST(), 1)), { openToday: true, csms });
   return people
-    .flatMap(({ days, ...person }) => days.filter((d) => d.cut === "ONE_PUNCH" && !d.asked).map((day) => ({ ...person, day })))
+    .flatMap(({ days, ...person }) => days.filter((d) => (d.cut === "ONE_PUNCH" || (d.cut === "NO_IN" && d.days !== null)) && !d.asked).map((day) => ({ ...person, day })))
     .sort((a, b) => b.day.day.localeCompare(a.day.day) || a.name.localeCompare(b.name));
 }
 

@@ -6,6 +6,7 @@ import { NOT_CANCELLED } from "../utils/order-status";
 import { computeTotals, LOSS_REMARKS } from "../utils/order-totals";
 import { nameCashCustomers, seesCashContact } from "../utils/cash-customer";
 import { shortNames } from "../utils/client-short-names";
+import { lineStories, NO_STORY } from "../utils/line-story";
 import { getSetting } from "../utils/app-settings";
 import { istDay, istMonth, mean1, monthLabel, monthsOf, round1, round2, type ReportRange } from "../utils/report-range";
 
@@ -255,6 +256,7 @@ export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built
 
   await nameCashCustomers(lines, (l) => l.order, (l) => [l.orderStore]);
   await nameCashCustomers(orders, (o) => o);
+  const stories = await lineStories(lines.map((l) => l.id));
   const rows = [
     ...lines.map((l) => ({
       key: `line-${l.id}`,
@@ -274,6 +276,7 @@ export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built
       sft: round2(Number(l.total_sft)) as number | null,
       amount: round2(Number(l.amount)) as number | null,
       status: l.remarks_confirmed ? "Confirmed" : "Waiting for approval",
+      ...(stories.get(l.id) ?? NO_STORY),
     })),
     // A remark on the whole order carries no amount of its own: only line losses are money.
     ...orders.map((o) => ({
@@ -294,6 +297,7 @@ export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built
       sft: null as number | null,
       amount: null as number | null,
       status: "Order remark",
+      ...NO_STORY,
     })),
   ]
     .sort((a, b) => b.at.getTime() - a.at.getTime())
@@ -340,6 +344,10 @@ export async function lossReport(r: ReportRange, f: ExtraFilters): Promise<Built
           SFT: x.sft ?? "",
           "Loss Amount": x.amount ?? "",
           Status: x.status,
+          "Original Line": x.original,
+          "Printed Again As": x.again,
+          "Chosen By": x.chosen_by,
+          "Approved By": x.approved_by,
         })),
       },
       { name: "By reason", rows: reasons.map((x) => ({ "Loss Reason": x.reason, Lines: x.lines, SFT: x.sft, "Loss Amount": x.amount })) },
@@ -375,6 +383,7 @@ export async function wastageReport(r: ReportRange, f: ExtraFilters): Promise<Bu
   ]);
 
   await nameCashCustomers(lines, (l) => l.order, (l) => [l.orderStore]);
+  const stories = await lineStories(lines.map((l) => l.id));
   const rows = lines
     .map((l) => ({ ...l, at: l.remarks_set_at ?? l.order.created_at }))
     .sort((a, b) => b.at.getTime() - a.at.getTime())
@@ -399,6 +408,7 @@ export async function wastageReport(r: ReportRange, f: ExtraFilters): Promise<Bu
       sft: round2(Number(l.total_sft)),
       amount: round2(Number(l.amount)),
       confirmed: l.remarks_confirmed,
+      ...(stories.get(l.id) ?? NO_STORY),
     }));
 
   // Only what the admin approved is wastage; a line still waiting may be refused.
@@ -417,6 +427,7 @@ export async function wastageReport(r: ReportRange, f: ExtraFilters): Promise<Bu
     xs.map((x, i) => ({
       "#": i + 1, Date: slashDay(x.date), "Order No": x.order_no, "Customer Name": x.client_short, CSM: x.csm, Reason: x.reason, Remarks: x.note, Store: x.store,
       "Media Name": x.media, Machine: x.machine, "Size (W)": x.width, "Size (H)": x.height, Qty: x.qty, SFT: x.sft, "Selling amount": x.amount,
+      "Original Line": x.original, "Printed Again As": x.again, "Chosen By": x.chosen_by, "Approved By": x.approved_by,
     }));
   return {
     data: { totals: { ...sums(lost), waiting: sums(waiting) }, ...groups, by_month, rows: lost, waiting },

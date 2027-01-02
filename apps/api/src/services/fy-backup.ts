@@ -369,6 +369,10 @@ async function readableNames(files: StoredFile[]): Promise<string[]> {
     const kind: Record<string, string> = { METER: "Meter", PUMP_ZERO: "Pump at zero", PUMP_FULL: "Pump after filling", BILL: "Bill" };
     for (const r of rows) put(r.id, ["Fuel refills", r.fill.vehicle.reg_no], `${r.fill.filled_on.toISOString().slice(0, 10)} ${kind[r.kind] ?? r.kind} ${r.id}`);
   });
+  await each(["PurchaseFile"], async (ids, put) => {
+    const rows = await prisma.purchaseFile.findMany({ where: { id: { in: ids } }, select: { id: true, file_name: true, purchase: { select: { bill_no: true, supplier: { select: { name: true } } } } } });
+    for (const r of rows) put(r.id, ["Purchase bills", r.purchase.supplier.name], `${r.purchase.bill_no} ${r.id} ${r.file_name}`);
+  });
   await each(["RecceShot", "RecceShotBlob"], async (ids, put) => {
     const rows = await prisma.recceShot.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true, recce: { select: { id: true, recce_no: true, store_name: true } } } });
     for (const r of rows) put(r.id, ["Recces", `${r.recce.recce_no ?? r.recce.id} ${r.recce.store_name}`], `${r.kind} ${r.id}`);

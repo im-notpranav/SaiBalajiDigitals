@@ -1,7 +1,7 @@
 import { ROLE_LABEL } from "../utils/roles";
 import { attendanceMonth, monthSpan } from "../utils/attendance-month";
 import { todayIST } from "../utils/work-allocation";
-import { clock, code, DAY_STATUS_FILL, DAY_STATUS_LABEL, lateCell, logoutCell, overtimeCells } from "./attendance-daily";
+import { code, DAY_STATUS_FILL, DAY_STATUS_LABEL, lateCell, loginCell, logoutCell, overtimeCells } from "./attendance-daily";
 import { staffDays, totalsOf, type DayStatus, type StaffMonth } from "./staff-days";
 import { workbook, type Cell } from "./styled-xlsx";
 
@@ -20,7 +20,7 @@ export const peopleOf = async (from: Date, to: Date, who: string | null, csms: b
 export async function monthReport(from: Date, to: Date, who: string | null, csms: boolean) {
   const people = await peopleOf(from, to, who, csms);
   const rows = people.flatMap(({ days, ...person }) =>
-    days.filter((d) => d.in_at || d.overtime.length).map(({ status: _, ...d }) => ({ ...person, ...d })),
+    days.filter((d) => d.in_at || d.out_at || d.overtime.length).map(({ status: _, ...d }) => ({ ...person, ...d })),
   );
   return {
     rows: rows.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key) || a.day.localeCompare(b.day)),
@@ -86,7 +86,7 @@ function personWorkbook(month: string, p: StaffMonth) {
           d.day.split("-").reverse().join("-"),
           weekday(d.day),
           d.status ? { text: DAY_STATUS_LABEL[d.status], fill: DAY_STATUS_FILL[d.status] } : "",
-          clock(d.in_at, d.day),
+          loginCell(d),
           logoutCell(d),
           d.minutes ? { min: d.minutes } : "",
           ...overtimeCells(d),

@@ -41,6 +41,8 @@ const machineSchema = z.object({
   sort_order: z.number().int().min(0).max(999).optional(),
   /** Work on it is given to others, so production never sees its lines. */
   no_production: z.boolean().optional(),
+  /** Its line items are material given from stock, which a CSM cannot order (utils/outward.ts). */
+  is_outward: z.boolean().optional(),
 });
 /** A machine is put in its branch when it is added, and stays there. */
 const newMachineSchema = machineSchema.extend({ branch_id: z.number().int().positive().optional() });
@@ -90,6 +92,7 @@ export const listMachines = async (_req: Request, res: Response) => {
         is_active: m.is_active,
         sort_order: m.sort_order,
         no_production: m.no_production,
+        is_outward: m.is_outward,
         operator_count: m._count.workedBy,
         media_count: m._count.media,
       })),
@@ -110,7 +113,7 @@ export const createMachine = async (req: Request, res: Response) => {
     if (clash) return res.status(409).json({ message: `${clash.name} is already a machine in ${branch.name}.` });
     const max = await prisma.machine.aggregate({ _max: { sort_order: true } });
     const machine = await prisma.machine.create({
-      data: { name: parsed.data.name, sort_order: parsed.data.sort_order ?? (max._max.sort_order ?? 0) + 1, no_production: parsed.data.no_production, branch_id: branch.id },
+      data: { name: parsed.data.name, sort_order: parsed.data.sort_order ?? (max._max.sort_order ?? 0) + 1, no_production: parsed.data.no_production, is_outward: parsed.data.is_outward, branch_id: branch.id },
     });
     return res.status(201).json({ machine });
   } catch (err) {

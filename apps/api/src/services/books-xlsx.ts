@@ -1,6 +1,7 @@
 import { slash } from "./registers";
 import { bracketOf, type Book, type BookName, type ClientContact, type Col, type Group, type Row, type View } from "./books";
 import { AMBER, BLUE, DEEP_ORANGE, fromPlain, GREEN, letter, LIGHT_ORANGE, MONEY_TEXT, ORANGE, PALE_BLUE, PALE_ORANGE, place, RED, reportWorkbook, S, sheetNamer, XSheet, type Style, type XCell } from "./report-xlsx";
+import { paperSheets, reviewSheets, taxInvoiceSheets } from "./owner-sheets-xlsx";
 import type { Sheet } from "./styled-xlsx";
 import { round2 } from "../utils/report-range";
 
@@ -15,7 +16,7 @@ const line: Style = { border: true };
 const money: Style = { ...line, align: "right", fmt: "money" };
 const count: Style = { ...line, align: "right", fmt: "int" };
 const total = (s: Style): Style => ({ ...s, bold: true, fill: LIGHT_ORANGE });
-const styleOf = (c: Pick<Col, "kind">, parts = false): Style =>
+export const styleOf = (c: Pick<Col, "kind">, parts = false): Style =>
   c.kind === "num" && parts ? { ...count, fmt: "num" } : c.kind === "pct" ? { ...line, align: "center", fmt: "pct", bold: true } : c.kind === "money" ? { ...money, fill: PALE_ORANGE } : c.kind === "num" ? count : c.kind === "day" ? { ...line, align: "center", fmt: "day" } : c.kind === "age" ? { ...line, align: "center", fmt: "int", bold: true } : { ...line, wrap: true };
 /** Whether a column has figures with decimals, such as square feet. */
 const inParts = (view: View, key: string) => view.rows.some((r) => typeof r[key] === "number" && !Number.isInteger(r[key]));
@@ -31,7 +32,7 @@ interface Placed {
 }
 
 /** Title, the dates, the way back, headings, rows and a total that follows Excel's own filter. */
-function viewSheet(name: string, title: string, note: string, view: View, home?: string): Placed {
+export function viewSheet(name: string, title: string, note: string, view: View, home?: string): Placed {
   const x = new XSheet(name);
   const n = view.cols.length;
   const last = TOP - 1 + Math.max(1, view.rows.length);
@@ -89,7 +90,7 @@ const sumFor = (name: string, cell: string, by: string, of: string) => (WILD.tes
 const countFor = (name: string, cell: string, by: string) => (WILD.test(name) ? `SUMPRODUCT(--(${by}=${cell}))` : `COUNTIFS(${by},${cell})`);
 
 /** Totals under each name, worked out live from the detailed sheet. */
-function groupSheet(name: string, title: string, note: string, g: Group, view: View, from: Placed, home: string, each: string): XSheet {
+export function groupSheet(name: string, title: string, note: string, g: Group, view: View, from: Placed, home: string, each: string): XSheet {
   const x = new XSheet(name);
   const key = view.cols.find((c) => c.key === g.key);
   const sums = g.cols ?? g.sums.map((s) => view.cols.find((c) => c.key === s)!);
@@ -486,7 +487,7 @@ function outstandingSheets(book: Book, note: string, naming: (n: string) => stri
 
 // ---------------------------------------------------------------------------------------
 
-const FILE_TITLE: Record<BookName, string> = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing", targets: "CSM Targets", review: "CSM Monthly Review" };
+const FILE_TITLE: Record<BookName, string> = { orders: "Order Register", unbilled: "Pending Orders", receivables: "Outstanding", closed: "Closed Orders", loss: "Loss Orders", expenses: "Expenses", printing: "Printing", targets: "CSM Targets", review: "CSM Monthly Review", taxinvoices: "Tax Invoice", papers: "Pending 2nd Invoice & GRN" };
 
 export async function bookFile(name: BookName, book: Book, note: string, others: { name: string; sheet: Sheet }[] = []): Promise<Buffer> {
   const naming = sheetNamer();
@@ -494,6 +495,9 @@ export async function bookFile(name: BookName, book: Book, note: string, others:
     const made = outstandingSheets(book, note, naming);
     return reportWorkbook([...made.sheets.slice(0, -1), ...others.map((o) => fromPlain(o.sheet, naming(o.name))), made.sheets.at(-1)!], made.names);
   }
+  if (name === "taxinvoices") return reportWorkbook(taxInvoiceSheets(book, note, naming));
+  if (name === "papers") return reportWorkbook(paperSheets(book, note, naming));
+  if (name === "review") return reportWorkbook(reviewSheets(book, note, naming));
   if (name === "unbilled") return reportWorkbook([...pendingSheets(book, note, naming), ...others.map((o) => fromPlain(o.sheet, naming(o.name)))]);
 
   const title = `Sai Balaji Digitals - ${FILE_TITLE[name]}`;
@@ -502,8 +506,8 @@ export async function bookFile(name: BookName, book: Book, note: string, others:
   const detailed = viewSheet(naming("Detailed View"), `${title} - Detailed View`, note, book.detailed, home);
   if (name === "orders" || name === "closed" || name === "loss") tieSimple(simple, detailed, book.simple.rows);
   const sheets: { sheet: XSheet; about: string }[] = [
-    { sheet: simple.sheet, about: name === "targets" || name === "review" ? "One row for each CSM" : name === "printing" ? "One row for each order printed on a day" : name === "expenses" ? "One row for each payment, with only the main columns" : "One row for each order" },
-    { sheet: detailed.sheet, about: name === "targets" ? "Each CSM's target, billing and incentive, month by month" : name === "review" ? "The same figures for every client of each CSM" : "Every line and every column, with live totals that follow the filters" },
+    { sheet: simple.sheet, about: name === "targets" ? "One row for each CSM" : name === "printing" ? "One row for each order printed on a day" : name === "expenses" ? "One row for each payment, with only the main columns" : "One row for each order" },
+    { sheet: detailed.sheet, about: name === "targets" ? "Each CSM's target, billing and incentive, month by month" : "Every line and every column, with live totals that follow the filters" },
   ];
   if (name === "expenses") {
     const left = book.detailed.rows.filter((r) => r.audit !== "OK").map((r, i) => ({ ...r, sno: i + 1 }));
@@ -513,7 +517,7 @@ export async function bookFile(name: BookName, book: Book, note: string, others:
   // The two order groups count orders, so they stand on the simple view; the rest on the lines.
   for (const g of book.groups) {
     const onSimple = name === "orders" || name === "closed";
-    sheets.push({ sheet: groupSheet(naming(g.title), title, note, g, onSimple ? book.simple : book.detailed, onSimple ? simple : detailed, home, onSimple ? "Orders" : name === "expenses" ? "Payments" : name === "review" ? "Rows" : "Lines"), about: g.cols ? (g.title === "Top 10 Clients" ? "The clients billed most, with the same time a year before" : "What each CSM achieved in the quarter") : `Totals ${g.title.replace(/^By /, "by ").toLowerCase()}` });
+    sheets.push({ sheet: groupSheet(naming(g.title), title, note, g, onSimple ? book.simple : book.detailed, onSimple ? simple : detailed, home, onSimple ? "Orders" : name === "expenses" ? "Payments" : "Lines"), about: g.cols ? (g.title === "Top 10 Clients" ? "The clients billed most, with the same time a year before" : "What each CSM achieved in the quarter") : `Totals ${g.title.replace(/^By /, "by ").toLowerCase()}` });
   }
   for (const o of others) sheets.push({ sheet: fromPlain(o.sheet, naming(o.name)), about: o.sheet.title.replace(/^Sai Balaji Digitals - /, "") });
   const front = frontSheet(home, title, note, book, sheets.map((s) => ({ to: s.sheet.name, about: s.about })));

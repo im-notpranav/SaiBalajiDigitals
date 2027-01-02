@@ -158,12 +158,12 @@ describe("the formats and the branches", () => {
   beforeAll(async () => {
     vja = (await prisma.branch.findUniqueOrThrow({ where: { code: "VJA" } })).id;
     await prisma.branch.update({ where: { id: vja }, data: { is_active: true } });
-    vjaHead = await makeUser("OPERATIONS_HEAD");
+    vjaHead = await makeUser("BRANCH_MANAGER");
     await prisma.user.update({ where: { id: vjaHead.id }, data: { branch_id: vja } });
   });
   afterAll(() => prisma.branch.update({ where: { id: vja }, data: { is_active: false } }));
 
-  it("a Branch Head gets the orders of the branch only, and never the banks", async () => {
+  it("a Branch Manager gets the orders of the branch only, and never the banks", async () => {
     const here = await order([{}]);
     const there = await order([{}], { branch_id: vja });
     const mine = await view(vjaHead, "orders", "detailed");

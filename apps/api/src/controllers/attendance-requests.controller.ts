@@ -6,12 +6,15 @@ import { firstOpenDay } from "../services/attendance-fixes";
 import { attendancePersonName, listedPeople } from "../services/attendance-people";
 import { plainNumber } from "../services/bio-people";
 import { notifyUser, sentence } from "../services/notifications.service";
+import { dayOffName } from "../services/overtime";
 import { requestPunchOvertime } from "../services/overtime-punches";
 import { refusePaidDays } from "../services/payroll-month";
 import { staffDays, type StaffDay } from "../services/staff-days";
 import { deciderSays } from "../utils/approval-kinds";
+import { getSetting } from "../utils/app-settings";
+import { ownTimes, timingKind, timingOn } from "../utils/attendance-timing";
 import { askedMonth } from "../utils/attendance-month";
-import { ATTENDANCE_REQUEST_NAME, attendanceRequestWords } from "../utils/attendance-requests";
+import { ATTENDANCE_REQUEST_NAME, attendanceRequestWords, isPermission } from "../utils/attendance-requests";
 import { isCsmStaff } from "../utils/csm-requests";
 import { PayError } from "../utils/pay-error";
 import { prisma } from "../utils/prisma";
@@ -26,6 +29,9 @@ import { addDays, dayKey, daysBetween, parseDay, todayIST } from "../utils/work-
  * Leave of field staff stays with the Production Manager (leave.controller.ts), and a CSM's with
  * the CSM who covers it (csm-requests.controller.ts), until the days are over: then it is a correction
  * and comes here. Nothing changes in a month whose payroll is approved.
+ *
+ * Office staff and CSMs also ask to come late or to leave early, for a coming day, today, or a day
+ * that is over (owner, 2027-01-02). Once approved, that mark is not one of the month's late days.
  */
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -74,23 +80,25 @@ interface Who {
   name: string;
   /** Field staff and CSMs ask for leave elsewhere. */
   office: boolean;
+  /** Their hours decide, so there is no late to permit. */
+  field: boolean;
 }
 const isOffice = (u: { role: string; extra_roles?: string[] }) => !isFieldRole(u.role) && !isCsmStaff(u as Parameters<typeof isCsmStaff>[0]);
 
 async function whoFor(req: Request, body: { user_id?: number | null; number?: string | null }): Promise<Who> {
   const me = req.user!;
-  if ((!body.user_id || body.user_id === me.id) && !body.number) return { key: `u${me.id}`, user_id: me.id, number: null, name: me.name, office: !isFieldRole(me.role) && me.role !== "CSM" };
+  if ((!body.user_id || body.user_id === me.id) && !body.number) return { key: `u${me.id}`, user_id: me.id, number: null, name: me.name, office: !isFieldRole(me.role) && me.role !== "CSM", field: isFieldRole(me.role) };
   if (!isAdmin(me) && me.role !== "COST_CONTROL_MANAGER") throw new HttpError(403, "You can ask only for your own days.");
   if (body.user_id) {
     const u = await prisma.user.findFirst({ where: { id: body.user_id, role: { not: "CLIENT" } }, select: { id: true, name: true, role: true, extra_roles: true } });
     if (!u) throw new HttpError(404, "Person not found.");
-    return { key: `u${u.id}`, user_id: u.id, number: null, name: u.name, office: isOffice(u) };
+    return { key: `u${u.id}`, user_id: u.id, number: null, name: u.name, office: isOffice(u), field: isFieldRole(u.role) };
   }
   const number = plainNumber(body.number!);
   const p = await prisma.bioPerson.findUnique({ where: { number }, select: { name: true, user_id: true } });
   if (!p?.name) throw new HttpError(404, "This number has no name yet. Add it in the machine setup.");
   if (p.user_id) return whoFor(req, { user_id: p.user_id });
-  return { key: number, user_id: null, number, name: p.name, office: true };
+  return { key: number, user_id: null, number, name: p.name, office: true, field: false };
 }
 
 /** The days as they count now, none for someone nothing is known of. */
@@ -113,8 +121,12 @@ const askBody = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("TIMES"), day: dayQuery, in_time: clock, out_time: clock, reason, ...person }),
   z.object({ kind: z.literal("FULL_DAY"), day: dayQuery, to_day: dayQuery.nullish(), reason, ...person }),
   z.object({ kind: z.literal("LEAVE"), day: dayQuery, to_day: dayQuery.nullish(), reason, ...person }),
+  z.object({ kind: z.literal("LATE"), day: dayQuery, reason, ...person }),
+  z.object({ kind: z.literal("EARLY"), day: dayQuery, reason, ...person }),
 ]);
 type Ask = z.output<typeof askBody>;
+/** Only a full day and leave can be asked for several days at once. */
+const lastDay = (ask: Ask) => ("to_day" in ask && ask.to_day) || ask.day;
 
 const at = (day: string, time: string) => new Date(`${day}T${time}:00+05:30`);
 
@@ -123,7 +135,7 @@ function timesOf(ask: Extract<Ask, { kind: "TIMES" }>, now: StaffDay | undefined
   const had = { in_at: now?.in_at ? new Date(now.in_at) : null, out_at: now?.out_at ? new Date(now.out_at) : null };
   if (!ask.in_time && !ask.out_time) throw new HttpError(400, "Give the time in, the time out, or both.");
   const in_at = ask.in_time ? at(ask.day, ask.in_time) : had.in_at;
-  if (!in_at) throw new HttpError(400, "Give the time in as well: there is no punch on this day.");
+  if (!in_at) throw new HttpError(400, "Give the time in as well: there is no punch for it.");
   let out_at = had.out_at;
   if (ask.out_time) {
     out_at = at(ask.day, ask.out_time);
@@ -138,11 +150,21 @@ function timesOf(ask: Extract<Ask, { kind: "TIMES" }>, now: StaffDay | undefined
   return { in_at, out_at };
 }
 
+/** A day that is over has to be marked late, or as left early, to be permitted; so has today once the person is in. */
+function checkPermission(kind: "LATE" | "EARLY", who: Who, day: string, now: StaffDay | undefined) {
+  if (who.field) throw new HttpError(400, "For field staff the hours worked decide, so there is nothing to permit.");
+  const today = todayIST();
+  if (day > today || (day === today && (kind === "EARLY" || !now?.in_at))) return;
+  if (kind === "LATE" ? now?.late : now?.early) return;
+  const short = now?.status === "HALF_DAY" || now?.status === "ABSENT";
+  throw new HttpError(409, `This day is not marked ${kind === "LATE" ? "late" : "as left early"}.${short ? " Ask for it to count as present instead." : ""}`);
+}
+
 function checkReach(ask: Ask, admin: boolean) {
   const today = todayIST();
   if (!admin && ask.day < firstOpenDay(today)) throw new HttpError(400, "Only this month and the last one can be corrected.");
-  const to = (ask.kind !== "TIMES" && ask.to_day) || ask.day;
-  if (ask.kind !== "LEAVE" && to > today) throw new HttpError(400, "That day has not come yet.");
+  const to = lastDay(ask);
+  if ((ask.kind === "TIMES" || ask.kind === "FULL_DAY") && to > today) throw new HttpError(400, "That day has not come yet.");
   if (to < ask.day) throw new HttpError(400, "The last day is before the first day.");
   if (daysBetween(ask.day, to) + 1 > MAX_LEAVE_DAYS) throw new HttpError(400, `One request can be up to ${MAX_LEAVE_DAYS} days.`);
   if (daysBetween(today, to) > AHEAD_DAYS) throw new HttpError(400, `Pick days within the next ${AHEAD_DAYS} days.`);
@@ -176,9 +198,9 @@ const samePerson = (r: { user_id: number | null; number: string | null }) => (r.
 const lock = (tx: Prisma.TransactionClient, r: { user_id: number | null; number: string | null }) => tx.$executeRaw`SELECT pg_advisory_xact_lock(7227, hashtext(${r.user_id ? `u${r.user_id}` : r.number!}))`;
 /** A day has one correction: the newest the Admin approved. */
 const replaceOlder = (tx: Prisma.TransactionClient, row: Row) =>
-  row.kind === "LEAVE"
+  row.kind !== "TIMES" && row.kind !== "FULL_DAY"
     ? null
-    : tx.attendanceRequest.updateMany({ where: { ...samePerson(row), id: { not: row.id }, kind: { not: "LEAVE" }, day: { gte: row.day }, to_day: { lte: row.to_day }, status: "APPROVED" }, data: { status: "CANCELLED", decision_note: "Replaced by a newer correction." } });
+    : tx.attendanceRequest.updateMany({ where: { ...samePerson(row), id: { not: row.id }, kind: { in: ["TIMES", "FULL_DAY"] }, day: { gte: row.day }, to_day: { lte: row.to_day }, status: "APPROVED" }, data: { status: "CANCELLED", decision_note: "Replaced by a newer correction." } });
 
 /** The person, and whoever asked for them. */
 const tell = (row: Row, by: number, title: string, body: string, tone: string) =>
@@ -197,7 +219,7 @@ export const askAttendance = async (req: Request, res: Response) => {
     const ask = read(askBody, req.body);
     const who = await whoFor(req, ask);
     const admin = isAdmin(me) && who.user_id !== me.id;
-    const last = (ask.kind !== "TIMES" && ask.to_day) || ask.day;
+    const last = lastDay(ask);
     // How far back is for one's own days. For others the month's payroll sets the limit.
     checkReach(ask, isAdmin(me) || who.user_id !== me.id);
     if (ask.kind === "LEAVE" && !who.office && (who.user_id === me.id || last >= todayIST()))
@@ -207,20 +229,24 @@ export const askAttendance = async (req: Request, res: Response) => {
       const working = now.filter((d) => !d.day_off);
       if (!working.length || !working.every((d) => canBeFull(d, todayIST()))) throw new HttpError(409, last === ask.day ? "Only a half day, an absent day or a past working day with nothing recorded can be asked to count in full." : "Some of these days already count, so ask for them one by one.");
     }
+    if (isPermission(ask.kind)) checkPermission(ask.kind, who, ask.day, now[0]);
     const times = ask.kind === "TIMES" ? timesOf(ask, now[0]) : null;
     const [day, to_day] = [parseDay(ask.day), parseDay(last)];
 
     const row = await asUser(me.id, async (tx) => {
       await lock(tx, who);
       await refusePaidDays(tx, ask.day, last);
+      const off = isPermission(ask.kind) ? await dayOffName(tx, ask.day) : null;
+      if (off) throw new HttpError(400, `${off} is a day off, so nobody is late on it.`);
       const clash = await tx.attendanceRequest.findFirst({
         where: {
           ...samePerson(who), day: { lte: to_day }, to_day: { gte: day },
-          ...(ask.kind === "LEAVE" ? { kind: "LEAVE", status: { in: ["PENDING", "APPROVED"] } } : { kind: { not: "LEAVE" }, status: "PENDING" }),
+          ...(ask.kind === "TIMES" || ask.kind === "FULL_DAY" ? { kind: { in: ["TIMES", "FULL_DAY"] }, status: "PENDING" } : { kind: ask.kind, status: { in: ["PENDING", "APPROVED"] } }),
         },
       });
       // The Admin's own correction answers the one that waits.
       if (clash && admin && clash.status === "PENDING") throw new HttpError(409, "A request for this day already waits for you. Approve or reject it.");
+      if (clash && isPermission(ask.kind)) throw new HttpError(409, `${ATTENDANCE_REQUEST_NAME[ask.kind]} for this day is already ${clash.status === "APPROVED" ? "given" : "asked for"}.`);
       if (clash) throw new HttpError(409, ask.kind === "LEAVE" ? `Leave is already asked for on ${attendanceRequestWords(clash)}.` : "A request for this day already waits for the Admin.");
       const made = await tx.attendanceRequest.create({
         data: {
@@ -235,7 +261,7 @@ export const askAttendance = async (req: Request, res: Response) => {
     });
     const what = attendanceRequestWords(row);
     if (admin) await overtimeFollows(row);
-    if (admin) await tell(row, me.id, row.kind === "LEAVE" ? "Leave recorded" : "Attendance corrected", `${deciderSays(me)} entered it. ${what}. Reason: ${sentence(row.reason)}`, "info");
+    if (admin) await tell(row, me.id, row.kind === "LEAVE" ? "Leave recorded" : isPermission(row.kind) ? `${ATTENDANCE_REQUEST_NAME[row.kind]} given` : "Attendance corrected", `${deciderSays(me)} entered it. ${what}. Reason: ${sentence(row.reason)}`, "info");
     else await tellAdmins(`${ATTENDANCE_REQUEST_NAME[row.kind]}: ${who.name}`, `${what}. ${sentence(row.reason)}${who.user_id === me.id ? "" : ` Asked by ${me.name}.`}`, `approvals/other/att-${row.id}`).catch(quiet);
     return res.status(201).json({ request: await one(row, me.id) });
   } catch (err) {
@@ -245,18 +271,23 @@ export const askAttendance = async (req: Request, res: Response) => {
 
 /* ------------------------------------------------------------------ lists */
 
-/** GET /api/attendance-requests/mine?month=: a person's own requests, and for office staff their calendar. */
+/** GET /api/attendance-requests/mine?month=: a person's own requests, the coming ones too, and for office staff their calendar. */
 export const myAttendanceRequests = async (req: Request, res: Response) => {
   try {
     const me = req.user!;
     const { month, from, to } = askedMonth(req.query.month);
     const office = !isFieldRole(me.role) && me.role !== "CSM";
-    const [rows, people, linked] = await Promise.all([
-      prisma.attendanceRequest.findMany({ where: { user_id: me.id, OR: [{ day: { lt: to }, to_day: { gte: from } }, { status: "PENDING" }] }, include, orderBy: [{ day: "desc" }, { id: "desc" }] }),
+    const [timings, mine, rows, people, linked] = await Promise.all([
+      getSetting("attendance_timing"),
+      prisma.personTiming.findMany({ where: { user_id: me.id } }),
+      prisma.attendanceRequest.findMany({ where: { user_id: me.id, OR: [{ day: { lt: to }, to_day: { gte: from } }, { status: "PENDING" }, { status: "APPROVED", day: { gt: parseDay(todayIST()) } }] }, include, orderBy: [{ day: "desc" }, { id: "desc" }] }),
       office ? staffDays(from, to, { userIds: [me.id], openToday: true, csms: true }) : [],
       prisma.bioPerson.findFirst({ where: { user_id: me.id }, select: { id: true } }),
     ]);
-    return res.json({ month, today: todayIST(), days: people[0]?.days ?? [], linked: !!linked, requests: await shape(rows, me.id) });
+    // The timing they are late by, their own or their role's.
+    const ofRole = timingOn(timings, todayIST())[timingKind(isFieldRole(me.role) ? "FIELD" : me.role === "CSM" ? "CSM" : "OFFICE", me.role)];
+    const timing = ownTimes(mine, todayIST()) ?? ofRole;
+    return res.json({ month, today: todayIST(), days: people[0]?.days ?? [], linked: !!linked, timing, requests: await shape(rows, me.id) });
   } catch (err) {
     return fail(res, err, "myAttendanceRequests");
   }
@@ -273,7 +304,8 @@ export const listAttendanceRequests = async (req: Request, res: Response) => {
       orderBy: waiting ? { created_at: "asc" } : [{ day: "desc" }, { id: "desc" }],
       take: 500,
     });
-    const open = rows.filter((r) => r.status === "PENDING" && r.kind !== "LEAVE").map((r) => dayKey(r.day)).sort();
+    // A coming day has nothing to show yet.
+    const open = rows.filter((r) => r.status === "PENDING" && r.kind !== "LEAVE" && dayKey(r.day) <= todayIST()).map((r) => dayKey(r.day)).sort();
     const people = open.length ? await staffDays(parseDay(open[0]!), parseDay(addDays(open[open.length - 1]!, 1)), { openToday: true, csms: true }) : [];
     const days = new Map(people.flatMap((p) => p.days.map((d) => [`${p.key} ${d.day}`, d])));
     const list = await shape(rows, req.user!.id);
@@ -320,7 +352,7 @@ export const rejectAttendance = decide(false);
 
 /**
  * POST /api/attendance-requests/:id/cancel: one still waiting, by the person or whoever asked; leave
- * that has not begun, by the person; anything approved, by the Admin, and the day counts as before.
+ * or permission for a day that has not come, by the person; anything approved, by the Admin, and the day counts as before.
  */
 export const cancelAttendance = async (req: Request, res: Response) => {
   try {
@@ -331,7 +363,7 @@ export const cancelAttendance = async (req: Request, res: Response) => {
       const own = r && (r.user_id === me.id || r.asked_by === me.id);
       if (!r || (!own && !isAdmin(me))) throw new HttpError(404, "Request not found.");
       if (r.status !== "PENDING" && r.status !== "APPROVED") throw new HttpError(409, "This request is already closed.");
-      const ahead = r.kind === "LEAVE" && dayKey(r.day) > todayIST();
+      const ahead = (r.kind === "LEAVE" || isPermission(r.kind)) && dayKey(r.day) > todayIST();
       if (r.status === "APPROVED" && (!isAdmin(me) || r.user_id === me.id) && !ahead) throw new HttpError(403, "This is approved. Ask the Admin to undo it.");
       if (r.status === "APPROVED") await refusePaidDays(tx, dayKey(r.day), dayKey(r.to_day));
       const { count } = await tx.attendanceRequest.updateMany({ where: { id, status: r.status }, data: { status: "CANCELLED" } });
@@ -340,7 +372,7 @@ export const cancelAttendance = async (req: Request, res: Response) => {
     });
     if (was === "APPROVED") await overtimeFollows(row);
     if (isAdmin(me)) await tell(row, me.id, `${ATTENDANCE_REQUEST_NAME[row.kind]} cancelled`, `${attendanceRequestWords(row)}. ${deciderSays(me)} cancelled it.`, "warning");
-    else if (was === "APPROVED") await tellAdmins(`Leave cancelled: ${await attendancePersonName(row)}`, `${attendanceRequestWords(row)}. They will be at work.`, "attendance").catch(quiet);
+    else if (was === "APPROVED") await tellAdmins(`${ATTENDANCE_REQUEST_NAME[row.kind]} cancelled: ${await attendancePersonName(row)}`, `${attendanceRequestWords(row)}. ${row.kind === "LEAVE" ? "They will be at work." : "They do not need it any more."}`, "attendance").catch(quiet);
     return res.json({ request: await one(row, me.id) });
   } catch (err) {
     return fail(res, err, "cancelAttendance");

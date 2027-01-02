@@ -16,6 +16,7 @@ import { generateOrderId, isOrderNumbersUsedUp } from "../utils/order-sequence";
 import { buildOrdersExport } from "../utils/order-template";
 import { emailFailed, emailReport, reportRecipient } from "../services/email/report-mail";
 import { checkMasterNames, missingNamesBody, namesOfOrder, spellOrder } from "../utils/lookups";
+import { outwardProblem } from "../utils/outward";
 import { recomputeOrderStatus, rollupOrder, storeLabelOf, storeLocationOf } from "../utils/order-derive";
 import { z } from "zod";
 import { installLines, installOthers, lineInstallBlocker, OTHERS_LINE, reopenForNewLines, uninstall } from "../utils/install";
@@ -67,6 +68,7 @@ import { CancelError, cancelOrder, cancelProblem } from "../utils/order-cancel";
 import { assertNotBlocked, OrderBlockedError, spendHoldPass } from "../utils/order-blocks";
 import { uniqueClientId, delegated, BorrowConflict, csmMayOpen, csmMayOpenNew, orderCsm, useBorrowedAccess } from "../utils/client-owner";
 import { authorisedRoom, billCounts, billingFigures, billPayable, billTotal, installedLeftToBill, installedValue, roomToBill, stampBillingComplete } from "../utils/order-billing";
+import { billTags, TAG_FIELDS } from "../utils/bill-tags";
 
 
 const MAX_ORDERS_PER_PAGE = 200;
@@ -318,6 +320,8 @@ export const getOrders = async (req: Request, res: Response) => {
             : { select: { id: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true, production_completed: true, order_store_id: true, machine_id: true, returned_at: true, installed_at: true, assignments: { select: { id: true } } } },
           stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true, no_printing: true }, orderBy: { s_no: "asc" } },
           adjustments: { where: { status: "Approved" }, select: { type: true, amount: true, status: true } },
+          // For the bill tags only: the bills themselves are not sent with a list.
+          invoices: { select: TAG_FIELDS, orderBy: { id: "asc" } },
           cashCustomer: { select: { name: true } },
           ...(tagged ? { branch: { select: { name: true, code: true } } } : {}),
           _count: { select: { stores: true, notes: true } },
@@ -388,9 +392,10 @@ export const getOrders = async (req: Request, res: Response) => {
     
     const ordersWithTotal = orders.map((o: any) => {
       const { total_amount, loss_amount, adjustment_amount } = computeTotals(o.items, o.adjustments);
-      const { _count, items, adjustments, cashCustomer, ...rest } = o;
+      const { _count, items, adjustments, invoices, cashCustomer, ...rest } = o;
       return {
         ...rest,
+        bill_tags: billTags(o),
         // Who a shared cash order is for: shown in place of "Cash Customer" (owner, 2026-12-29).
         cash_name: cashCustomer?.name ?? null,
         items: fullItems ? items : items.map((i: any) => ({
@@ -486,6 +491,12 @@ export const getOrder = async (req: Request, res: Response) => {
     });
 
     if (!found) return res.status(404).json({ message: "Order not found" });
+    // Who decided a rate below the allowed one, by name (owner, 2027-01-02).
+    const rateDeciders = [...new Set(found.items.flatMap((i) => i.low_rate_decided_by ?? []))];
+    if (rateDeciders.length) {
+      const names = new Map((await prisma.user.findMany({ where: { id: { in: rateDeciders } }, select: { id: true, name: true } })).map((u) => [u.id, u]));
+      found.items = found.items.map((i) => (i.low_rate_decided_by ? { ...i, low_rate_decider: names.get(i.low_rate_decided_by) ?? null } : i));
+    }
     const linesOf = new Map<number, typeof found.items>();
     for (const i of found.items) {
       const lines = linesOf.get(i.order_store_id);
@@ -613,7 +624,7 @@ export const getOrder = async (req: Request, res: Response) => {
       client_asked_at: liveClientAsk(order),
       client_note: liveClientAsk(order) ? order.client_bill_note : null,
     };
-    const detail = { ...orderOut, warranty_open: order.items.some(isOpenWarranty), stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
+    const detail = { ...orderOut, bill_tags: billTags({ ...order, adjustments: approved }), warranty_open: order.items.some(isOpenWarranty), stores, total_amount, loss_amount, adjustment_amount, notes_count, billing, csm_active: !!creator?.is_active, bill_request: open, bill_ask,
       // Why it cannot be cancelled, for the people with the button (owner, 2027-01-01); null when it can.
       cancel_problem: asks ? await cancelProblem(prisma, order.id) : undefined,
       // Who a shared cash order is for: everyone sees the name in place of "Cash Customer".
@@ -760,6 +771,9 @@ export const createOrder = async (req: Request, res: Response) => {
     const names = await checkMasterNames(prisma, namesOfOrder(parseResult.data));
     if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
     const clientName = spellOrder(parseResult.data, names.spell).client_name;
+    // Material given out from stock is not for a CSM's order (owner, 2027-01-02).
+    const outward = await outwardProblem(user.role, stores.flatMap((s) => s.items.map((i: { media: string }) => i.media)));
+    if (outward) return res.status(400).json({ message: outward });
     const person = isSharedCash(clientName) ? parseResult.data.cash_customer : null;
     if (isSharedCash(clientName) && !person) return res.status(400).json({ message: CASH_DETAILS_MESSAGE });
     // A CSM opens orders only for their own clients, those they back up, and open clients (D8),
@@ -1125,6 +1139,8 @@ export const updateOrder = async (req: Request, res: Response) => {
       const names = await checkMasterNames(prisma, fresh.map((it) => ({ kind: "MEDIA" as const, name: it.media })));
       if (names.missing.length) return res.status(400).json(missingNamesBody(names.missing));
       for (const it of fresh) it.media = names.spell("MEDIA", it.media);
+      const outward = await outwardProblem(user.role, fresh.map((it) => it.media));
+      if (outward) return res.status(400).json({ message: outward });
     }
 
     const linePo = await takesLinePo(existingOrder.client_name);
@@ -1862,7 +1878,7 @@ async function deleteBlocker(tx: any, id: number): Promise<string | null> {
   const order = await tx.order.findUnique({
     where: { id },
     select: {
-      _count: { select: { invoices: true, workJobs: true, paymentRequests: true, paymentClaims: { where: { status: { in: ["PENDING", "APPROVED"] } } } } },
+      _count: { select: { invoices: true, workJobs: true, paymentRequests: true, purchases: true, stockMoves: true, pettyEntries: true, paymentClaims: { where: { status: { in: ["PENDING", "APPROVED"] } } } } },
       stores: { where: { installed_at: { not: null } }, select: { id: true }, take: 1 },
     },
   });
@@ -1874,6 +1890,7 @@ async function deleteBlocker(tx: any, id: number): Promise<string | null> {
   // They hold the photo of money a client paid, and would go with the order.
   if (order._count.paymentClaims) return "This order has client payments sent by the CSM. Close it instead of deleting it.";
   if (order._count.paymentRequests) return "This order has payment requests. Close it instead of deleting it.";
+  if (order._count.purchases || order._count.stockMoves || order._count.pettyEntries) return "Money was spent or material was given out for this order. Close it instead of deleting it.";
   return null;
 }
 
@@ -2001,7 +2018,7 @@ export function billRefusal(err: any): { status: number; message: string } | nul
  */
 export async function raiseBill(
   id: number,
-  bill: { invoice_no: string; bill_amount: number; tax_amount: number; billing_date: Date; store_ids: number[] },
+  bill: { invoice_no: string; bill_amount: number; tax_amount: number; billing_date: Date; store_ids: number[]; promo_name?: string | null },
   user: { id: number; name: string },
   within?: (tx: Prisma.TransactionClient, invoiceId: number) => Promise<void>,
 ) {
@@ -2080,7 +2097,7 @@ export async function raiseBill(
     if (covered.some(c => !live.stores.find(s => s.id === c.id)?.installed_at))
       throw new FinanceConflict("Installation changed. Reload before billing.");
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;
-    const inv = await tx.invoice.create({ data: { order_id: id, invoice_no, bill_amount, tax_amount, billing_date } });
+    const inv = await tx.invoice.create({ data: { order_id: id, invoice_no, bill_amount, tax_amount, billing_date, promo_name: bill.promo_name || null, made_by: user.id, made_by_name: user.name } });
     // The stores were checked before the transaction; claim them only if they are still
     // free, so two invoices raised at once cannot cover the same store (GAP-F02).
     const { count } = await tx.orderStore.updateMany({
@@ -2680,7 +2697,7 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
     if (!parseResult.success) {
       return res.status(400).json({ message: "Invalid input", errors: sanitizeZodErrors(parseResult.error) });
     }
-    const { invoice_no, bill_amount, tax_amount, billing_date, store_ids } = parseResult.data;
+    const { invoice_no, bill_amount, tax_amount, billing_date, store_ids, promo_name } = parseResult.data;
     const user = req.user!;
 
     const order = await prisma.order.findUnique({
@@ -2763,6 +2780,9 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
         changes.push({ field: `Invoice ${invoice.invoice_no} Stores`, oldValue: oldNames, newValue: newNames });
       }
     }
+    if (promo_name !== undefined && (promo_name || "") !== (invoice.promo_name ?? "")) {
+      changes.push({ field: "Promo Name", oldValue: invoice.promo_name || "—", newValue: promo_name || "—" });
+    }
 
     if (changes.length === 0) {
       return res.status(400).json({ message: "No changes detected." });
@@ -2802,6 +2822,7 @@ export const editInvoiceBilling = async (req: Request, res: Response) => {
           ...(bill_amount !== undefined ? { bill_amount } : {}),
           ...(tax_amount !== undefined ? { tax_amount } : {}),
           ...(billing_date !== undefined ? { billing_date } : {}),
+          ...(promo_name !== undefined ? { promo_name: promo_name || null } : {}),
         },
       });
       // Whether the bills add up to the order can change with the amount.
@@ -3719,6 +3740,9 @@ export const requestItemAdjustment = async (req: Request, res: Response) => {
     if (type === "Reprint" && item.order.is_lump_sum) return res.status(400).json({ message: "Lump-sum orders have no lines to reprint." });
     const redoKind = item.order.is_lump_sum ? null : redoKindOf(type, parsed.data.urgent);
     if (redoKind) {
+      const instead = parsed.data.reprint_item?.media;
+      const outward = instead && instead.trim().toLowerCase() !== item.media.trim().toLowerCase() ? await outwardProblem(user.role, [instead]) : null;
+      if (outward) return res.status(400).json({ message: outward });
       const waitingBefore = await waitingLines(orderId);
       const made = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_user_id', ${user.id.toString()}, true)`;

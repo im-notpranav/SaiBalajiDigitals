@@ -2,7 +2,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { as, makeOrder, makeUser, prisma, uniq } from "./helpers";
 import { addMonthlyJobs, DAY_MS, dayWindow, istDay, monthlyDue, monthlyNext, repeatText, sendDaySheetReminders } from "../../src/services/day-sheet";
 
-/** Day sheets: repeating jobs, marks, the quiet 60 days of a payment, and the Admin's jobs (owner, 2027-01-01). */
+/**
+ * Day sheets: repeating jobs, the quiet 60 days of a payment, and the jobs the Admin gives (owner,
+ * 2027-01-01). What changed on 2027-01-02 is in jan2-day-sheet.test.ts.
+ */
 
 type U = Awaited<ReturnType<typeof makeUser>>;
 let admin: U, om: U, head: U, csm: U, accounts: U, paster: U;
@@ -16,7 +19,7 @@ const shift = (day: string, n: number) => istDay(new Date(dayWindow(day).start.g
 const weekday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay();
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const sheet = async (u: U, query = "") => (await as(u).get(`/api/day-sheets${query}`).expect(200)).body;
-const mark = (u: U, body: object) => as(u).put("/api/day-sheets/mark").send(body);
+const putBack = (u: U, ...entries: number[]) => as(u).put("/api/day-sheets/put-back").send({ entries });
 const give = (body: object, u = admin) => as(u).post("/api/day-sheets/given").send({ note: "Given", day: today, ...body });
 const batchOf = async (batch: string, u = admin) => (await as(u).get("/api/day-sheets/given").expect(200)).body.batches.find((b: any) => b.batch === batch);
 const noon = (day: string) => new Date(`${day}T12:00:00+05:30`);
@@ -135,109 +138,22 @@ describe("one's own repeating job", () => {
     const ids = (await prisma.daySheetEntry.findMany({ where: { monthly_id: monthly.id }, orderBy: { day: "asc" } })).map((e) => e.id);
     expect(ids).toHaveLength(3);
     await as(accounts).delete(`/api/day-sheets/${ids[1]}?later=1`).expect(404);
+    const repeats = async () => (await sheet(csm)).monthly.some((m: any) => m.id === monthly.id);
+    const left = async () => (await sheet(csm, `?day=${shift(today, 4)}`)).entries.filter((e: any) => e.monthly_id === monthly.id).map((e: any) => e.id);
     await as(csm).delete(`/api/day-sheets/${ids[0]}`).expect(200);
-    expect(await prisma.monthlyJob.count({ where: { id: monthly.id } })).toBe(1);
-    await as(csm).delete(`/api/day-sheets/${ids[1]}?later=1`).expect(200);
-    expect(await prisma.monthlyJob.count({ where: { id: monthly.id } })).toBe(0);
-    expect(await prisma.daySheetEntry.count({ where: { id: { in: ids } } })).toBe(0);
-  });
-});
+    expect([await repeats(), await left()]).toEqual([true, [ids[1], ids[2]]]);
+    const { gone } = (await as(csm).delete(`/api/day-sheets/${ids[1]}?later=1`).expect(200)).body;
+    expect(gone).toEqual({ entries: [ids[1], ids[2]], repeating: monthly.id });
+    expect([await repeats(), await left()]).toEqual([false, []]);
+    await as(csm).patch(`/api/day-sheets/monthly/${monthly.id}`).send({ time: "10:00" }).expect(404);
+    await addMonthlyJobs(noon(shift(today, 6)));
+    expect(await prisma.daySheetEntry.count({ where: { monthly_id: monthly.id } })).toBe(3);
 
-describe("completing and deleting a row the system lists", () => {
-  const rowOf = (s: any, id: number) => s.rows.find((r: any) => r.kind === "order" && r.ref_id === id);
-
-  it("changes only that person's own sheet", async () => {
-    const { order } = await makeOrder(csm);
-    const before = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
-    const key = { kind: "order", ref_id: order.id };
-    expect(rowOf(await sheet(csm), order.id)).toMatchObject({ done_at: null, marked: false, next: "Get it started in production" });
-
-    await mark(csm, { ...key, done: true }).expect(200);
-    expect(rowOf(await sheet(csm), order.id)).toMatchObject({ marked: true });
-    expect(rowOf(await sheet(csm), order.id).done_at).toBeTruthy();
-    // Gone from the next day on.
-    expect(rowOf(await sheet(csm, `?day=${shift(today, 1)}`), order.id)).toBeUndefined();
-    await mark(csm, { ...key, done: false }).expect(200);
-    expect(rowOf(await sheet(csm), order.id).done_at).toBeNull();
-    expect(await prisma.daySheetRemark.count({ where: { user_id: csm.id, ...key } })).toBe(0);
-
-    await mark(csm, { ...key, hidden: true }).expect(200);
-    const s = await sheet(csm);
-    expect(rowOf(s, order.id)).toBeUndefined();
-    expect(s.deleted.rows.map((r: any) => r.ref_id)).toContain(order.id);
-    await mark(csm, { ...key, hidden: false }).expect(200);
-    expect(rowOf(await sheet(csm), order.id)).toBeTruthy();
-
-    // Another person's mark is their own, and the order never changed.
-    await mark(admin, { ...key, done: true }).expect(200);
-    expect(rowOf(await sheet(csm), order.id).done_at).toBeNull();
-    expect(await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).toEqual(before);
-  });
-
-  it("keeps the mark when the remark is cleared, and the remark when the mark is", async () => {
-    const { order } = await makeOrder(csm);
-    const key = { kind: "order", ref_id: order.id };
-    const remark = (text: string) => as(csm).put("/api/day-sheets/remark").send({ ...key, remark: text }).expect(200);
-    await remark("Called");
-    await mark(csm, { ...key, done: true }).expect(200);
-    await remark("");
-    expect(rowOf(await sheet(csm), order.id)).toMatchObject({ marked: true, remark: null });
-    await remark("Called again");
-    await mark(csm, { ...key, done: false }).expect(200);
-    expect(rowOf(await sheet(csm), order.id)).toMatchObject({ marked: false, remark: "Called again" });
-    await remark("");
-    expect(await prisma.daySheetRemark.count({ where: { user_id: csm.id, ...key } })).toBe(0);
-  });
-
-  it("lapses when the order comes to a new stage", async () => {
-    const { order, store } = await makeOrder(csm);
-    for (const body of [{ done: true }, { hidden: true }]) await mark(csm, { kind: "order", ref_id: order.id, ...body }).expect(200);
-    expect(rowOf(await sheet(csm), order.id)).toBeUndefined();
-    const at = new Date(Date.now() + 1000);
-    await prisma.orderItem.updateMany({ where: { order_id: order.id }, data: { installed_at: at } });
-    await prisma.orderStore.update({ where: { id: store!.id }, data: { installed_at: at } });
-    await prisma.order.update({ where: { id: order.id }, data: { status: "Installed" } });
-    expect(rowOf(await sheet(csm), order.id)).toMatchObject({ status: "Awaiting billing", done_at: null, next: "Get it billed" });
-  });
-
-  it("lapses when another line is given to production, and not when an operator takes the same one", async () => {
-    const pe = await makeUser("PRODUCTION_MANAGER");
-    const { order, store } = await makeOrder(csm);
-    const ago = (days: number) => new Date(Date.now() - days * DAY_MS);
-    const machine = await prisma.machine.create({ data: { name: uniq("M ") } });
-    const item = await prisma.orderItem.findFirstOrThrow({ where: { order_id: order.id } });
-    await prisma.orderItem.update({ where: { id: item.id }, data: { machine_id: machine.id, machine_assigned_at: ago(2) } });
-    const on = async (u: U, kind: string) => (await sheet(u)).rows.find((r: any) => r.kind === kind && r.ref_id === order.id);
-    for (const [u, kind] of [[pe, "production"], [csm, "order"]] as const) await mark(u, { kind, ref_id: order.id, hidden: true }).expect(200);
-    await prisma.orderItemAssignment.create({ data: { order_item_id: item.id, user_id: pe.id, assigned_at: new Date(Date.now() + 1000) } });
-    expect([await on(pe, "production"), await on(csm, "order")]).toEqual([undefined, undefined]);
-    await prisma.orderItem.create({
-      data: {
-        order_id: order.id, order_store_id: store!.id, s_no: 2, media: "Flex", width_inches: 12, height_inches: 12, qty: 1, total_sft: 1, rate: 10, amount: 10,
-        machine_id: machine.id, machine_assigned_at: new Date(Date.now() + 1000),
-      },
-    });
-    expect(await on(pe, "production")).toMatchObject({ status: "In production", marked: false });
-    expect(await on(csm, "order")).toMatchObject({ status: "In production", marked: false });
-  });
-
-  it("lapses when the team stops a field job", async () => {
-    const job = await prisma.workJob.create({
-      data: { start_date: d(shift(today, -1)), end_date: d(today), members: { create: { user_id: paster.id, slot_role: "PASTER", start_date: d(shift(today, -1)), end_date: d(today) } } },
-    });
-    const on = async (u: U) => (await sheet(u)).rows.find((r: any) => r.kind === "job" && r.ref_id === job.id);
-    for (const u of [om, paster]) await mark(u, { kind: "job", ref_id: job.id, hidden: true }).expect(200);
-    expect([await on(om), await on(paster)]).toEqual([undefined, undefined]);
-    await prisma.workJob.update({ where: { id: job.id }, data: { status: "HOLD", field_flag: "HOLD", field_flag_reason: "Shop shut", field_flag_at: new Date(Date.now() + 1000), field_flag_by: paster.id } });
-    expect(await on(om)).toMatchObject({ status: "On hold", next: "Find out when it can go on" });
-    expect(await on(paster)).toMatchObject({ status: "On hold" });
-  });
-
-  it("refuses a mark that says nothing, both or a wrong kind, and the Operations Head", async () => {
-    await mark(csm, { kind: "order", ref_id: 1 }).expect(400);
-    await mark(csm, { kind: "order", ref_id: 1, done: true, hidden: true }).expect(400);
-    await mark(csm, { kind: "repeat", ref_id: 1, hidden: false }).expect(400);
-    await mark(head, { kind: "order", ref_id: 1, done: true }).expect(403);
+    // Undo brings back what that one press took, and it repeats again.
+    await as(csm).put("/api/day-sheets/put-back").send(gone).expect(200);
+    expect([await repeats(), await left()]).toEqual([true, [ids[1], ids[2]]]);
+    await addMonthlyJobs(noon(shift(today, 6)));
+    expect(await prisma.daySheetEntry.count({ where: { monthly_id: monthly.id } })).toBe(4);
   });
 });
 
@@ -328,7 +244,7 @@ describe("jobs the Admin gives", () => {
     await as(a).patch(`/api/day-sheets/${id}`).send({ remarks: "Mine" }).expect(403);
     await say(b, "Not mine").expect(404);
     await say(a, "Shop was shut").expect(200);
-    expect((await sheet(a)).entries[0]).toMatchObject({ remarks: "Take the long ladder", my_remark: "Shop was shut", hidden: false });
+    expect((await sheet(a)).entries[0]).toMatchObject({ remarks: "Take the long ladder", my_remark: "Shop was shut" });
     const notes = async () => {
       const listed = await batchOf(batch);
       expect(listed.remarks).toBe("Take the long ladder");
@@ -343,7 +259,9 @@ describe("jobs the Admin gives", () => {
     expect((await sheet(a)).entries).toHaveLength(0);
     await say(a, "Shut for good").expect(200);
     expect((await notes())[a.id]).toEqual(["deleted", "Shut for good"]);
-    await mark(a, { kind: "given", ref_id: id, hidden: false }).expect(200);
+    await putBack(b, id).expect(200);
+    expect((await sheet(a)).entries).toHaveLength(0);
+    await putBack(a, id).expect(200);
     expect((await sheet(a)).entries[0]).toMatchObject({ my_remark: "Shut for good" });
     // One's own job has one remark, as before.
     const own = (await as(a).post("/api/day-sheets").send({ note: "Own" }).expect(201)).body.entry;
@@ -418,7 +336,7 @@ describe("jobs the Admin gives", () => {
     await as(b).delete(`/api/day-sheets/${(await copy(b)).id}`).expect(200);
     const s = await sheet(b);
     expect(s.entries).toHaveLength(0);
-    expect(s.deleted.entries).toHaveLength(1);
+    expect(s.deleted).toHaveLength(1);
 
     const states = async () => Object.fromEntries((await batchOf(batch)).people.map((p: any) => [p.id, p.state]));
     expect(await states()).toEqual({ [a.id]: "done", [b.id]: "deleted", [c.id]: "pending" });
@@ -426,7 +344,7 @@ describe("jobs the Admin gives", () => {
     const reminded = (u: U) => prisma.notification.count({ where: { user_id: u.id, title: "Day sheet reminder" } });
     expect([await reminded(a), await reminded(b), await reminded(c)]).toEqual([0, 0, 1]);
 
-    await mark(b, { kind: "given", ref_id: (await copy(b)).id, hidden: false }).expect(200);
+    await putBack(b, (await copy(b)).id).expect(200);
     expect((await sheet(b)).entries).toHaveLength(1);
     expect((await states())[b.id]).toBe("pending");
 
@@ -479,8 +397,8 @@ describe("jobs the Admin gives", () => {
     expect(seen.people.map((p: any) => p.id)).toEqual([there.id]);
     await inVja(as(admin).delete(`/api/day-sheets/given/${both}`)).expect(200);
     expect((await prisma.daySheetEntry.findMany({ where: { batch: both } })).map((e) => e.user_id)).toEqual([here.id]);
-    const people = (await inVja(as(admin).get("/api/day-sheets/people")).expect(200)).body.people;
-    expect(people.find((p: any) => p.id === there.id).can_be_given).toBe(true);
-    expect(people.some((p: any) => p.id === accounts.id && p.can_be_given)).toBe(false);
+    const people = (await inVja(as(admin).get("/api/day-sheets/receivers")).expect(200)).body.people.map((p: any) => p.id);
+    expect(people).toContain(there.id);
+    expect(people).not.toContain(accounts.id);
   });
 });

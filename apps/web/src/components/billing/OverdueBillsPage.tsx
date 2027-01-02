@@ -11,6 +11,8 @@ import { KpiCard } from "@/components/kpi/KpiCard";
 import { LinkRow } from "@/components/orders/LinkRow";
 import { AgingBadge, ScrollTable, formatCurrency, type AgingThresholds } from "@/components/dashboard/DashboardBits";
 import { fetchOverdueBills } from "@/api/billing";
+import { BillNumber } from "@/components/billing/BillNumber";
+import { BillTags } from "@/components/billing/BillTags";
 import { cn } from "@/lib/utils";
 
 /** Days past the due date: amber from a week, red from a month. */
@@ -108,7 +110,10 @@ export function OverdueBillsPage({
                             <ClientName name={b.client_name} />
                             <span className="block text-[11px] text-muted-foreground">{b.credit_days} credit days</span>
                           </td>
-                          <td className="px-4 py-2.5 text-xs text-muted-foreground">{b.invoice_no}</td>
+                          <td className="px-4 py-2.5 text-xs">
+                            <BillNumber orderId={b.order_id} invoiceId={b.invoice_id} no={b.invoice_no} />
+                            <BillTags of={b} className="mt-1" />
+                          </td>
                           <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs text-muted-foreground">
                             {format(new Date(b.billing_date), "dd MMM yyyy")}
                           </td>

@@ -22,6 +22,7 @@ import { safely } from "../middlewares/errors";
 import { getSetting, setSetting } from "../utils/app-settings";
 import { cardRatesFor } from "../utils/rate-card";
 import { lineMoney, perPieceNames, sizeProblem } from "../utils/line-money";
+import { outwardProblem, pickableMedia } from "../utils/outward";
 import { nextQuoteNo, quotableClients, quotationScope, totals } from "../utils/quotation";
 import { measurementNo, recceScope } from "../utils/recce";
 import { makeQuotationPdf } from "../services/quotation/pdf";
@@ -183,7 +184,7 @@ export async function quotationOptions(req: Request, res: Response) {
         orderBy: { name: "asc" },
         select: { id: true, code: true, name: true, short_name: true, address: true, gstin: true, contact_person: true },
       }),
-      prisma.media.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } }),
+      prisma.media.findMany({ where: { is_active: true, AND: [pickableMedia(user(req).role)] }, orderBy: { name: "asc" }, select: { name: true } }),
       activeAreas(),
     ]);
     // The Locations are sent whole so the form can flag an uploaded or Recce area that is not
@@ -265,7 +266,7 @@ export async function linesTemplateFile(req: Request, res: Response) {
     if (!company) return fail(res, 404, "Client not found.");
     const [areas, media] = await Promise.all([
       activeAreas(),
-      prisma.media.findMany({ where: { is_active: true }, orderBy: { name: "asc" }, select: { name: true } }),
+      prisma.media.findMany({ where: { is_active: true, AND: [pickableMedia(user(req).role)] }, orderBy: { name: "asc" }, select: { name: true } }),
     ]);
     res.setHeader("Content-Type", XLSX_MIME);
     res.setHeader("Content-Disposition", contentDisposition("Quotation lines template.xlsx", true));
@@ -389,6 +390,9 @@ export async function createQuotation(req: Request, res: Response) {
     const byPiece = await perPieceNames();
     const noSize = listed.items.map((i) => sizeProblem({ media: i.description, width: i.width_in, height: i.height_in }, byPiece(i.description))).find(Boolean);
     if (noSize) return fail(res, 400, noSize);
+    // Said now: the order made from it would be refused (owner, 2027-01-02).
+    const outward = await outwardProblem(user(req).role, listed.items.map((i) => i.description));
+    if (outward) return fail(res, 400, outward);
     const { lines, sums } = priced(listed.items, byPiece);
     const q = await prisma.$transaction(async (tx) => {
       if (b.request_id) await workableRequest(tx, b.request_id, req.user!, party.client_id);
@@ -434,6 +438,10 @@ export async function updateQuotation(req: Request, res: Response) {
     const byPiece = await perPieceNames();
     const noSize = listed.items.map((i) => sizeProblem({ media: i.description, width: i.width_in, height: i.height_in }, byPiece(i.description))).find(Boolean);
     if (noSize) return fail(res, 400, noSize);
+    // A line item the quotation already has may stay on it.
+    const had = new Set((await prisma.quotationItem.findMany({ where: { quotation_id: id }, select: { description: true } })).map((i) => i.description.trim().toLowerCase()));
+    const outward = await outwardProblem(user(req).role, listed.items.map((i) => i.description).filter((d) => !had.has(d.trim().toLowerCase())));
+    if (outward) return fail(res, 400, outward);
     const { lines, sums } = priced(listed.items, byPiece);
     const q = await prisma.$transaction(async (tx) => {
       await tx.quotationItem.deleteMany({ where: { quotation_id: id } });

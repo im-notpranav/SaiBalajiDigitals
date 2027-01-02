@@ -8,7 +8,7 @@ import { prisma } from "../utils/prisma";
 import { peopleOf } from "../utils/branch-scope";
 import { approversOf, isHeadKind, kindOfPayment, type ApprovalKind } from "../utils/approval-kinds";
 import { approverLink } from "../services/approval-alerts";
-import { ROLE_LABEL, withRole } from "../utils/roles";
+import { OVERSEER_ROLES, ROLE_LABEL, withAnyRole, withRole } from "../utils/roles";
 import { getSetting } from "../utils/app-settings";
 import { ownerFor, paymentTimers } from "../utils/payment-timers";
 import { queueWhatsApp } from "../services/whatsapp/outbox";
@@ -101,11 +101,11 @@ function parseBody<T>(schema: { safeParse: (b: unknown) => { success: true; data
   return parsed.data;
 }
 
-async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+async function withAudit<T>(userId: number, fn: (tx: Prisma.TransactionClient) => Promise<T>, options?: { timeout: number }): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.current_user_id', ${userId.toString()}, true)`;
     return fn(tx);
-  });
+  }, options);
 }
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -256,6 +256,8 @@ function serializeRequest(row: RequestRow, actor: Actor, money: OrderMoney | und
         ...(reviewer ? { bank: e.bank } : {}),
       })),
     },
+    /** Who gave the first approval, before Cost Control's (owner, 2027-01-02). */
+    admin_approved_by: standing(r.events).filter((e) => e.action === "APPROVE" && e.from_status === "ADMIN_REVIEW" && !r.order.is_general).at(-1)?.actor ?? null,
     /** Who approved it for payment at Cost Control's stage. */
     approved_by: standing(r.events).filter((e) => e.action === "APPROVE" && (e.from_status === "CCM_REVIEW" || r.order.is_general)).at(-1)?.actor ?? null,
     expense: {
@@ -1015,10 +1017,190 @@ export const getRequest = async (req: Request, res: Response) => {
 
 /* ------------------------------------------------------------------ workflow */
 
+/** What came with a move, already checked. */
+interface StepInput {
+  note: string | null;
+  resubmit?: ReturnType<typeof paymentResubmitSchema.parse> | null;
+  paidBody?: ReturnType<typeof paymentMarkPaidSchema.parse> | null;
+  approveBody?: ReturnType<typeof paymentApproveSchema.parse> | null;
+  closeBody?: ReturnType<typeof paymentCloseSchema.parse> | null;
+  storedQr?: StoredQr | null;
+}
+
 /**
- * POST /:id/<action> — one handler for every move. The status the request was read in is
- * part of the update's WHERE, so two reviewers acting at once cannot both win.
+ * One move, inside the caller's transaction. The status the request was read in is part of the
+ * update's WHERE, so two reviewers acting at once cannot both win.
  */
+async function takeStep(tx: Prisma.TransactionClient, actor: Actor, id: number, action: WorkflowAction, { note, resubmit, paidBody, approveBody, closeBody, storedQr }: StepInput) {
+  const row = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
+  if (!row || !canSee(row, actor)) throw new HttpError(404, "Payment request not found");
+  const r = withStepLeft(row);
+  // A permitted approver stands in for the Admin at the first check only, never at Cost Control's.
+  if (actor.acting_role && r.status !== "ADMIN_REVIEW") throw new HttpError(409, "This request has already been decided at the first check.");
+
+  // Everything the rules need beyond the row, read inside the transaction: bills on file
+  // (approving or closing a bill request needs one), whether the Admin approved it, and
+  // whether the Admin is standing in for an absent Cost Control.
+  const ctx: TransitionContext = {
+    billCount: await tx.paymentAttachment.count({ where: { request_id: id, kind: "BILL", deleted_at: null } }),
+    adminApproved: adminApprovedIn(r.events),
+    noActiveCcm: await noActiveCcm(tx),
+    ...expenseCtx(r),
+  };
+  let qrId: number | null = null;
+  if (resubmit?.upi_method === "QR") {
+    if (!r.payee_name) qrId = await requireSavedQr(tx, r.payee_id ?? r.requested_by, !r.payee_id);
+    else if (storedQr) qrId = (await tx.payQr.create({ data: { ...storedQr, created_by: actor.id }, select: { id: true } })).id;
+    else if (r.upi_method === "QR") qrId = r.qr_id;
+    if (!qrId) throw new HttpError(400, "Add the QR photo.");
+  }
+  if (action === "RESUBMIT" && resubmit) {
+    ctx.materialChange = isMaterialChange(
+      { amount: Number(r.amount), upi_method: r.upi_method, upi_id: r.upi_id, qr_id: r.qr_id },
+      { ...resubmit, qr_id: qrId },
+    );
+    ctx.entryStage = entryStage(r.route, resubmit.amount, await getSetting("payment_admin_threshold"));
+  }
+  if (resubmit && resubmit.upi_method !== "QR" && !resubmit.upi_id && !r.payee_name) throw new HttpError(400, "Enter the number to pay.");
+  const check = checkTransition(r, action, actor, note, ctx);
+  if (!check.ok) throw new HttpError(check.status, check.message);
+  if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(stepOf(r))) {
+    if (!note?.trim()) throw new HttpError(400, "Give a reason for acting for Cost Control.");
+    await noteFallback(tx, actor, action, r.order.order_no, note, r.id);
+  }
+
+  const now = new Date();
+  const data: Prisma.PaymentRequestUncheckedUpdateManyInput = { status: check.to, status_changed_at: now };
+  const changes: string[] = [];
+  let bankName: string | null = null;
+  // Cost Control says which account pays before approving (owner, 2026-12-22).
+  // A general expense is approved by someone else, so its bank is picked when it is paid.
+  if (action === "APPROVE" && check.to === "PAYMENT_PENDING" && !r.order.is_general) {
+    if (!approveBody?.bank_id) throw new HttpError(400, "Pick the bank this is paid from.");
+    const bank = await activeBank(tx, approveBody.bank_id);
+    data.bank_id = bank.id;
+    bankName = bank.short_name;
+  }
+  if (action === "CLOSE" && r.expense_amount != null) {
+    const balance = Math.round((Number(r.paid_amount ?? 0) - Number(r.expense_amount)) * 100) / 100;
+    const settled = closeBody?.balance_note?.trim() || null;
+    if (Math.abs(balance) >= 0.005 && !settled) throw new HttpError(400, `Say how the ${formatRupees(Math.abs(balance))} balance was settled.`);
+    data.balance_note = settled;
+    if (settled) changes.push(`balance ${formatRupees(balance)}: ${settled}`);
+  }
+  let paid: { amount: number; reference: string | null; shortBy: number; to: string } | undefined;
+  let paidFrom: number | null = null;
+
+  if (action === "RETURN") data.returned_from = r.status === "PAYMENT_PENDING" ? "CCM_REVIEW" : r.status;
+  if (action === "RESUBMIT" && resubmit) {
+    data.returned_from = null;
+    if (check.to !== "PAYMENT_PENDING") data.bank_id = null;
+    if (Number(r.amount) !== resubmit.amount) {
+      changes.push(`amount ${formatRupees(Number(r.amount))} → ${formatRupees(resubmit.amount)}`);
+    }
+    if (r.upi_id !== (resubmit.upi_id ?? null) || r.upi_method !== resubmit.upi_method) {
+      changes.push(`pay to ${payeeLabel(r)} → ${payeeLabel(resubmit)}`);
+    } else if (r.qr_id !== qrId) changes.push("the QR to pay on");
+    if (r.purpose !== resubmit.purpose) changes.push("purpose");
+    if ((r.category ?? null) !== (resubmit.category ?? null)) changes.push("category");
+    if ((r.remarks ?? null) !== (resubmit.remarks || null)) changes.push("remarks");
+    Object.assign(data, {
+      amount: resubmit.amount,
+      upi_method: resubmit.upi_method,
+      upi_id: resubmit.upi_id ?? null,
+      qr_id: qrId,
+      purpose: resubmit.purpose,
+      category: resubmit.category ?? null,
+      remarks: resubmit.remarks || null,
+    });
+  }
+  if (action === "MARK_PAID" && paidBody) {
+    const amount = paidBody.paid_amount ?? Number(r.amount);
+    if (amount > Number(r.amount) + 0.005) {
+      throw new HttpError(409, `The amount paid cannot be more than the ${formatRupees(Number(r.amount))} asked for.`);
+    }
+    // Paying less than asked needs a reason, which the requester is told (GAP-B04).
+    const shortBy = Number(r.amount) - amount;
+    if (shortBy > 0.005 && !note?.trim()) {
+      throw new HttpError(400, `Say why ${formatRupees(shortBy)} less than asked is being paid.`);
+    }
+    // A payee given only by name has no number until the money is sent (owner, 2026-12-23).
+    // Asked on a number, but the person has a QR saved: that is the chosen way to pay (owner, 2027-01-02).
+    const onSaved = r.upi_method !== "QR" && !!paidBody.qr_id;
+    const qr = onSaved ? savedQrOf(r) : qrToPay(r);
+    if (onSaved && !qr) throw new HttpError(409, `${payeeName(r)} has no QR saved now. Pay on the number.`);
+    // The request keeps the QR it was paid on, so it must be the one the payer had in front of them.
+    if (qr && paidBody.qr_id !== qr.id) throw new HttpError(409, `${payeeName(r)}'s QR has changed. Check the new QR before you pay.`);
+    if (qr && onSaved) {
+      Object.assign(data, { upi_method: "QR", upi_id: null, qr_id: qr.id });
+      changes.push(`pay to ${payeeLabel(r)} → ${payeeLabel({ upi_method: "QR" })}`);
+    } else if (qr && qr.id !== r.qr_id) {
+      data.qr_id = qr.id;
+      changes.push("the QR to pay on, replaced after the request was made");
+    }
+    const payTo = onSaved ? { upi_method: "QR", upi_id: null } : r.upi_id || qr ? r : paidBody;
+    if (!qr && !payTo.upi_id) throw new HttpError(400, `Enter the number you paid ${payeeName(r)} on.`);
+    if (!r.upi_id && !qr) {
+      Object.assign(data, { upi_method: paidBody.upi_method, upi_id: paidBody.upi_id });
+      changes.push(`pay to ${payeeLabel(paidBody)}`);
+    }
+    // The bank picked at approval pays, unless Cost Control picks another now (owner, 2026-12-24).
+    const bankId = paidBody.bank_id ?? r.bank_id;
+    if (!bankId) throw new HttpError(400, "Pick the bank this is paid from.");
+    if (bankId !== r.bank_id) {
+      const bank = await activeBank(tx, bankId);
+      data.bank_id = bank.id;
+      changes.push(`paid from ${bank.short_name}${r.bank ? ` instead of ${r.bank.short_name}` : ""}`);
+    }
+    paidFrom = bankId;
+    const reference = paidBody.payment_reference ?? null;
+    paid = { amount, reference, shortBy: shortBy > 0.005 ? shortBy : 0, to: payeeLabel(payTo) };
+    Object.assign(data, {
+      paid_amount: amount,
+      paid_at: now,
+      payment_reference: reference,
+      paid_by: actor.id,
+    });
+  }
+  if (check.to === "CLOSED") Object.assign(data, { closed_at: now, closed_by: actor.id });
+
+  const { count } = await tx.paymentRequest.updateMany({ where: { id, status: r.status }, data });
+  if (count === 0) throw new HttpError(409, "Someone else changed this request just now. Reload and try again.");
+  // After the claim above, so a double click takes the money off the bank once.
+  if (paid && paidFrom) await moveMoney(tx, { bankId: paidFrom, kind: "PAYMENT", amount: -paid.amount, requestId: id, reference: paid.reference, userId: actor.id });
+
+  const eventNote = [
+    bankName ? `Pay from ${bankName}` : null,
+    paid ? `Paid ${formatRupees(paid.amount)}${paid.reference ? `, reference ${paid.reference}` : ""}` : null,
+    paid?.shortBy ? `${formatRupees(paid.shortBy)} less than asked` : null,
+    changes.length ? `${action === "CLOSE" ? "Settled" : "Changed"} ${changes.join(", ")}` : null,
+    ctx.materialChange ? "Sent back to the start of review because the amount went up or the payee changed" : null,
+    note,
+  ]
+    .filter(Boolean)
+    .join(". ");
+  await tx.paymentRequestEvent.create({
+    data: {
+      request_id: id,
+      action,
+      from_status: r.status,
+      to_status: action === "MARK_PAID" ? "PAID" : check.to,
+      actor_id: actor.id,
+      actor_role: eventRole(actor),
+      note: eventNote || null,
+    },
+  });
+  if (action === "MARK_PAID" && check.to === "CLOSED") {
+    await tx.paymentRequestEvent.create({
+      data: { request_id: id, action: "CLOSE", from_status: "PAID", to_status: "CLOSED", actor_id: actor.id, actor_role: actor.role as Role, note: "No details to submit" },
+    });
+  }
+  await notifyAfter(tx, action, r, check.to, actor, note, paid);
+
+  return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
+}
+
+/** POST /:id/<action> — one handler for every move. */
 export const transition = (action: WorkflowAction) => async (req: Request, res: Response) => {
   let storedQr: StoredQr | null = null;
   try {
@@ -1037,168 +1219,7 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
       if (mine) storedQr = await readQr(resubmit.qr);
     }
 
-    const updated = await withAudit(actor.id, async (tx) => {
-      const row = await tx.paymentRequest.findUnique({ where: { id }, include: requestInclude });
-      if (!row || !canSee(row, actor)) throw new HttpError(404, "Payment request not found");
-      const r = withStepLeft(row);
-      // A permitted approver stands in for the Admin at the first check only, never at Cost Control's.
-      if (actor.acting_role && r.status !== "ADMIN_REVIEW") throw new HttpError(409, "This request has already been decided at the first check.");
-
-      // Everything the rules need beyond the row, read inside the transaction: bills on file
-      // (approving or closing a bill request needs one), whether the Admin approved it, and
-      // whether the Admin is standing in for an absent Cost Control.
-      const ctx: TransitionContext = {
-        billCount: await tx.paymentAttachment.count({ where: { request_id: id, kind: "BILL", deleted_at: null } }),
-        adminApproved: adminApprovedIn(r.events),
-        noActiveCcm: await noActiveCcm(tx),
-        ...expenseCtx(r),
-      };
-      let qrId: number | null = null;
-      if (resubmit?.upi_method === "QR") {
-        if (!r.payee_name) qrId = await requireSavedQr(tx, r.payee_id ?? r.requested_by, !r.payee_id);
-        else if (storedQr) qrId = (await tx.payQr.create({ data: { ...storedQr, created_by: actor.id }, select: { id: true } })).id;
-        else if (r.upi_method === "QR") qrId = r.qr_id;
-        if (!qrId) throw new HttpError(400, "Add the QR photo.");
-      }
-      if (action === "RESUBMIT" && resubmit) {
-        ctx.materialChange = isMaterialChange(
-          { amount: Number(r.amount), upi_method: r.upi_method, upi_id: r.upi_id, qr_id: r.qr_id },
-          { ...resubmit, qr_id: qrId },
-        );
-        ctx.entryStage = entryStage(r.route, resubmit.amount, await getSetting("payment_admin_threshold"));
-      }
-      if (resubmit && resubmit.upi_method !== "QR" && !resubmit.upi_id && !r.payee_name) throw new HttpError(400, "Enter the number to pay.");
-      const check = checkTransition(r, action, actor, note, ctx);
-      if (!check.ok) throw new HttpError(check.status, check.message);
-      if (ctx.noActiveCcm && actor.role === "ADMIN" && ["CCM_REVIEW","PAYMENT_PENDING","PAID"].includes(stepOf(r))) {
-        if (!note?.trim()) throw new HttpError(400, "Give a reason for acting for Cost Control.");
-        await noteFallback(tx, actor, action, r.order.order_no, note, r.id);
-      }
-
-      const now = new Date();
-      const data: Prisma.PaymentRequestUncheckedUpdateManyInput = { status: check.to, status_changed_at: now };
-      const changes: string[] = [];
-      let bankName: string | null = null;
-      // Cost Control says which account pays before approving (owner, 2026-12-22).
-      // A general expense is approved by someone else, so its bank is picked when it is paid.
-      if (action === "APPROVE" && check.to === "PAYMENT_PENDING" && !r.order.is_general) {
-        if (!approveBody?.bank_id) throw new HttpError(400, "Pick the bank this is paid from.");
-        const bank = await activeBank(tx, approveBody.bank_id);
-        data.bank_id = bank.id;
-        bankName = bank.short_name;
-      }
-      if (action === "CLOSE" && r.expense_amount != null) {
-        const balance = Math.round((Number(r.paid_amount ?? 0) - Number(r.expense_amount)) * 100) / 100;
-        const settled = closeBody?.balance_note?.trim() || null;
-        if (Math.abs(balance) >= 0.005 && !settled) throw new HttpError(400, `Say how the ${formatRupees(Math.abs(balance))} balance was settled.`);
-        data.balance_note = settled;
-        if (settled) changes.push(`balance ${formatRupees(balance)}: ${settled}`);
-      }
-      let paid: { amount: number; reference: string | null; shortBy: number; to: string } | undefined;
-      let paidFrom: number | null = null;
-
-      if (action === "RETURN") data.returned_from = r.status === "PAYMENT_PENDING" ? "CCM_REVIEW" : r.status;
-      if (action === "RESUBMIT" && resubmit) {
-        data.returned_from = null;
-        if (check.to !== "PAYMENT_PENDING") data.bank_id = null;
-        if (Number(r.amount) !== resubmit.amount) {
-          changes.push(`amount ${formatRupees(Number(r.amount))} → ${formatRupees(resubmit.amount)}`);
-        }
-        if (r.upi_id !== (resubmit.upi_id ?? null) || r.upi_method !== resubmit.upi_method) {
-          changes.push(`pay to ${payeeLabel(r)} → ${payeeLabel(resubmit)}`);
-        } else if (r.qr_id !== qrId) changes.push("the QR to pay on");
-        if (r.purpose !== resubmit.purpose) changes.push("purpose");
-        if ((r.category ?? null) !== (resubmit.category ?? null)) changes.push("category");
-        if ((r.remarks ?? null) !== (resubmit.remarks || null)) changes.push("remarks");
-        Object.assign(data, {
-          amount: resubmit.amount,
-          upi_method: resubmit.upi_method,
-          upi_id: resubmit.upi_id ?? null,
-          qr_id: qrId,
-          purpose: resubmit.purpose,
-          category: resubmit.category ?? null,
-          remarks: resubmit.remarks || null,
-        });
-      }
-      if (action === "MARK_PAID" && paidBody) {
-        const amount = paidBody.paid_amount ?? Number(r.amount);
-        if (amount > Number(r.amount) + 0.005) {
-          throw new HttpError(409, `The amount paid cannot be more than the ${formatRupees(Number(r.amount))} asked for.`);
-        }
-        // Paying less than asked needs a reason, which the requester is told (GAP-B04).
-        const shortBy = Number(r.amount) - amount;
-        if (shortBy > 0.005 && !note?.trim()) {
-          throw new HttpError(400, `Say why ${formatRupees(shortBy)} less than asked is being paid.`);
-        }
-        // A payee given only by name has no number until the money is sent (owner, 2026-12-23).
-        const qr = qrToPay(r);
-        // The request keeps the QR it was paid on, so it must be the one the payer had in front of them.
-        if (qr && paidBody.qr_id !== qr.id) throw new HttpError(409, `${payeeName(r)}'s QR has changed. Check the new QR before you pay.`);
-        if (qr && qr.id !== r.qr_id) {
-          data.qr_id = qr.id;
-          changes.push("the QR to pay on, replaced after the request was made");
-        }
-        const payTo = r.upi_id || qr ? r : paidBody;
-        if (!qr && !payTo.upi_id) throw new HttpError(400, `Enter the number you paid ${payeeName(r)} on.`);
-        if (!r.upi_id && !qr) {
-          Object.assign(data, { upi_method: paidBody.upi_method, upi_id: paidBody.upi_id });
-          changes.push(`pay to ${payeeLabel(paidBody)}`);
-        }
-        // The bank picked at approval pays, unless Cost Control picks another now (owner, 2026-12-24).
-        const bankId = paidBody.bank_id ?? r.bank_id;
-        if (!bankId) throw new HttpError(400, "Pick the bank this is paid from.");
-        if (bankId !== r.bank_id) {
-          const bank = await activeBank(tx, bankId);
-          data.bank_id = bank.id;
-          changes.push(`paid from ${bank.short_name}${r.bank ? ` instead of ${r.bank.short_name}` : ""}`);
-        }
-        paidFrom = bankId;
-        const reference = paidBody.payment_reference ?? null;
-        paid = { amount, reference, shortBy: shortBy > 0.005 ? shortBy : 0, to: payeeLabel(payTo) };
-        Object.assign(data, {
-          paid_amount: amount,
-          paid_at: now,
-          payment_reference: reference,
-          paid_by: actor.id,
-        });
-      }
-      if (check.to === "CLOSED") Object.assign(data, { closed_at: now, closed_by: actor.id });
-
-      const { count } = await tx.paymentRequest.updateMany({ where: { id, status: r.status }, data });
-      if (count === 0) throw new HttpError(409, "Someone else changed this request just now. Reload and try again.");
-      // After the claim above, so a double click takes the money off the bank once.
-      if (paid && paidFrom) await moveMoney(tx, { bankId: paidFrom, kind: "PAYMENT", amount: -paid.amount, requestId: id, reference: paid.reference, userId: actor.id });
-
-      const eventNote = [
-        bankName ? `Pay from ${bankName}` : null,
-        paid ? `Paid ${formatRupees(paid.amount)}${paid.reference ? `, reference ${paid.reference}` : ""}` : null,
-        paid?.shortBy ? `${formatRupees(paid.shortBy)} less than asked` : null,
-        changes.length ? `${action === "CLOSE" ? "Settled" : "Changed"} ${changes.join(", ")}` : null,
-        ctx.materialChange ? "Sent back to the start of review because the amount went up or the payee changed" : null,
-        note,
-      ]
-        .filter(Boolean)
-        .join(". ");
-      await tx.paymentRequestEvent.create({
-        data: {
-          request_id: id,
-          action,
-          from_status: r.status,
-          to_status: action === "MARK_PAID" ? "PAID" : check.to,
-          actor_id: actor.id,
-          actor_role: eventRole(actor),
-          note: eventNote || null,
-        },
-      });
-      if (action === "MARK_PAID" && check.to === "CLOSED") {
-        await tx.paymentRequestEvent.create({
-          data: { request_id: id, action: "CLOSE", from_status: "PAID", to_status: "CLOSED", actor_id: actor.id, actor_role: actor.role as Role, note: "No details to submit" },
-        });
-      }
-      await notifyAfter(tx, action, r, check.to, actor, note, paid);
-
-      return tx.paymentRequest.findUniqueOrThrow({ where: { id }, include: requestInclude });
-    });
+    const updated = await withAudit(actor.id, (tx) => takeStep(tx, actor, id, action, { note, resubmit, paidBody, approveBody, closeBody, storedQr }));
     storedQr = null;
 
     const money = isReviewerRole(actor.role)
@@ -1211,15 +1232,47 @@ export const transition = (action: WorkflowAction) => async (req: Request, res: 
   }
 };
 
+/**
+ * POST /:id/approve-and-pay {bank_id, paid_amount?, payment_reference?, qr_id?, note?}: Cost Control's
+ * approval and the payment in one go (owner, 2027-01-02). They stay the two moves they are, each with
+ * its own checks, history line and messages, but both happen or neither does.
+ */
+export const approveAndPay = async (req: Request, res: Response) => {
+  try {
+    const actor = req.user!;
+    const id = parseId(req.params.id);
+    const paidBody = parseBody(paymentMarkPaidSchema, req.body);
+    const note = paidBody.note || null;
+    const updated = await withAudit(
+      actor.id,
+      async (tx) => {
+        const now = await tx.paymentRequest.findUnique({ where: { id }, select: { status: true } });
+        if (!now) throw new HttpError(404, "Payment request not found");
+        if (now.status === "ADMIN_REVIEW") throw new HttpError(409, "This request waits for the Admin first.");
+        if (now.status !== "CCM_REVIEW") throw new HttpError(409, `This request is ${STATUS_LABELS[now.status].toLowerCase()}, so it cannot be approved and paid now.`);
+        if (!paidBody.bank_id) throw new HttpError(400, "Pick the bank this is paid from.");
+        // Cost Control's note is about the payment. An Admin standing in gives the reason for both.
+        await takeStep(tx, actor, id, "APPROVE", { note: actor.role === "ADMIN" ? note : null, approveBody: { bank_id: paidBody.bank_id } });
+        return takeStep(tx, actor, id, "MARK_PAID", { note, paidBody });
+      },
+      { timeout: 15_000 },
+    );
+    const money = (await orderMoney(prisma, [updated.order_id])).get(updated.order_id);
+    return res.json({ request: serializeRequest(updated, actor, money, await overdueDays(), await noActiveCcm(prisma)) });
+  } catch (err) {
+    return sendError(res, err);
+  }
+};
+
 async function activeBank(tx: Prisma.TransactionClient, id: number) {
   const bank = await tx.bankAccount.findFirst({ where: { id, status: "ACTIVE" }, select: { id: true, short_name: true } });
   if (!bank) throw new HttpError(409, "That bank is not in use. Pick another.");
   return bank;
 }
 
-/** Tells the Operations Head that an Admin acted while there is no Cost Control Manager. */
+/** Tells the Operations Head, and the Manager of the branch, that an Admin acted while there is no Cost Control Manager. */
 async function noteFallback(tx: Prisma.TransactionClient, actor: Actor, what: string, orderNo: string, note: string, id: number) {
-  const heads = await tx.user.findMany({ where: { ...withRole("OPERATIONS_HEAD"), ...peopleOf(await branchOfPayment(tx, id)), is_active: true, deleted_at: null }, select: { id: true } });
+  const heads = await tx.user.findMany({ where: { ...withAnyRole([...OVERSEER_ROLES]), ...peopleOf(await branchOfPayment(tx, id)), is_active: true, deleted_at: null }, select: { id: true } });
   if (heads.length)
     await tx.notification.createMany({
       data: heads.map(({ id: user_id }) => ({ user_id, title: "Cost Control fallback", body: `${actor.name} acted for Cost Control on the payment request of ${orderNo}. Step: ${what.toLowerCase().replace(/_/g, " ")}. Note: ${note}`, kind: "warning", link: `pr/${id}` })),

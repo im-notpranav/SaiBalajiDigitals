@@ -84,6 +84,8 @@ export interface OrderItem {
   /** Why the CSM typed a rate below the allowed one (2026-12-28). */
   low_rate_reason?: string | null;
   low_rate_asked?: number | null;
+  /** Who approved or changed the low rate (owner, 2027-01-02). */
+  low_rate_decider?: { id: number; name: string } | null;
   low_rate_standard?: number | null;
   remarks_set_at?: string | null;
   remarks_set_by?: number | null;
@@ -193,6 +195,11 @@ export interface Invoice {
   amount_received?: number | null;
   payment_received_at?: string | null;
   payment_received_by?: number | null;
+  /** The client's promotion the bill is for, and who made the bill (owner, 2027-01-02). */
+  promo_name?: string | null;
+  made_by_name?: string | null;
+  is_cash?: boolean;
+  second_copy_on?: string | null;
   stores?: OrderStore[];
   created_at?: string;
 }
@@ -238,6 +245,8 @@ export interface Order {
   invoices?: Invoice[];
   /** Present on detail reads: whole-order Extra / Less Amounts, every status. */
   adjustments?: OrderAdjustment[];
+  /** Balance Bill Pending and 2nd Copy Pending; null when it has neither (owner, 2027-01-02). */
+  bill_tags?: { balance: number; copies: string[] } | null;
   total_amount?: number;
   loss_amount?: number;
   /** Net signed effect of confirmed Revised / Extra / Less and approved order adjustments. */

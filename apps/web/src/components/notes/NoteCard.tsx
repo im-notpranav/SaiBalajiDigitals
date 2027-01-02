@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Bell, Package, Pin, Trash2, Undo2, Users, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { itemAt } from "@/lib/note-tasks";
 import { cn } from "@/lib/utils";
 import { colours, reminderTime, trashLabel, useNoteActions, type Note } from "./note";
 
@@ -139,7 +140,7 @@ export function NoteCard({ note: n, open }: { note: Note; open: () => void }) {
                 icon={Pin}
                 label={n.pinned ? "Unpin" : "Pin"}
                 on={n.pinned}
-                onClick={() => act.change(n.id!, { pinned: !n.pinned })}
+                onClick={() => act.change(n.id!, (now) => ({ ...now, pinned: !n.pinned }))}
               />
               <Act
                 icon={Trash2}
@@ -172,8 +173,12 @@ export function NoteCard({ note: n, open }: { note: Note; open: () => void }) {
                   checked={false}
                   disabled={!may}
                   onChange={() =>
-                    act.change(n.id!, {
-                      items: n.items.map((v, k) => (k === i.at ? { ...v, done: true } : v)),
+                    act.change(n.id!, (now) => {
+                      const at = itemAt(now.items, i.at, i.text);
+                      return {
+                        ...now,
+                        items: now.items.map((v, k) => (k === at ? { ...v, done: true } : v)),
+                      };
                     })
                   }
                 />

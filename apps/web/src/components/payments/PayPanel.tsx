@@ -7,20 +7,64 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { apiErrorMessage } from "@/api/allocation";
-import { fileUrl, formatRupees, payeeName, paymentAction, type PaymentRequest } from "@/api/payments";
+import { approveAndPay, fileUrl, formatRupees, payeeName, paymentAction, type PayQr, type PaymentRequest } from "@/api/payments";
 import { BankSelect } from "./Banks";
 import { CopyButton, MobileField, SEND_BACK, UPI_METHOD_LABELS, payeeText, readMobile } from "./PaymentBits";
-import { QrPicture } from "./PayQr";
+import { QrPicture, qrWhen } from "./PayQr";
 
 /**
- * Paying (owner, 2026-12-23): at the foot of the request as soon as it is approved, with the number
- * or QR to pay, an optional UTR and one button to finish.
+ * Who is paid, how much and on what, with the QR large enough to scan off the screen and nothing to
+ * press first (owner, 2027-01-02). `onPick` is there when the person has both a QR and a number.
  */
-export function PayPanel({ request: r, onPaid, onReject, onReturn }: { request: PaymentRequest; onPaid: () => void; onReject?: () => void; onReturn?: () => void }) {
+export function PayTarget({ request: r, qr, onPick }: { request: PaymentRequest; qr: PayQr | null; onPick?: (on: "QR" | "NUMBER") => void }) {
+  return (
+    <section className="grid content-start justify-items-center gap-2" aria-label="Pay to">
+      <p className="text-center md:hidden">
+        <span className="block font-semibold">{payeeName(r)}</span>
+        <span className="block text-2xl font-bold tabular-nums">{formatRupees(r.amount)}</span>
+        <span className="block font-mono text-xs text-muted-foreground">{r.order.order_no}</span>
+      </p>
+      {onPick && (
+        <div role="radiogroup" aria-label="Pay on" className="grid w-60 grid-cols-2 gap-1.5">
+          {([["QR", "QR"], ["NUMBER", "UPI Number"]] as const).map(([on, label]) => (
+            <button
+              key={on}
+              type="button"
+              role="radio"
+              aria-checked={(on === "QR") === !!qr}
+              onClick={() => onPick(on)}
+              className={cn("min-h-9 rounded-lg border px-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", (on === "QR") === !!qr ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted/60")}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {qr ? (
+        <>
+          <QrPicture src={fileUrl(qr.url)} name={payeeName(r)} className="h-60 w-60 p-1" />
+          <span className="text-center text-xs text-muted-foreground">{qrWhen(qr)}</span>
+        </>
+      ) : (
+        <p className="flex items-center gap-1.5 rounded-xl border bg-blue-500/5 px-4 py-3 text-lg font-bold tabular-nums">
+          <span className="as-typed break-all">{payeeText(r)}</span>
+          {r.upi_id && <CopyButton value={r.upi_id} what={UPI_METHOD_LABELS[r.upi_method]} />}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Paying (owner, 2026-12-23): at the foot of the request, with an optional UTR and one button to
+ * finish. `approving`: it waits for Cost Control, who approve and pay it in one step, or only approve
+ * it (owner, 2027-01-02). `qr` is the one they scan, or null when the number is paid.
+ */
+export function PayPanel({ request: r, qr, approving, onDone, onReject, onReturn }: { request: PaymentRequest; qr: PayQr | null; approving: boolean; onDone: () => void; onReject?: () => void; onReturn?: () => void }) {
   const qc = useQueryClient();
   const [mobile, setMobile] = useState("");
   /** Given by name with neither a number nor a QR: the number paid is entered here. */
-  const asksNumber = !r.upi_id && !r.qr;
+  const asksNumber = !r.upi_id && !qr;
   const [amount, setAmount] = useState(String(r.amount));
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
@@ -31,25 +75,43 @@ export function PayPanel({ request: r, onPaid, onReject, onReturn }: { request: 
   const needsNote = short || !!r.fallback_reason_required;
 
   const run = useMutation({
-    mutationFn: (data: Record<string, unknown>) => paymentAction(r.id, "MARK_PAID", data),
+    mutationFn: (data: Record<string, unknown>) => (approving ? approveAndPay(r.id, data) : paymentAction(r.id, "MARK_PAID", data)),
     onSuccess: (res) => {
       toast.success(`${formatRupees(paid)} paid to ${payeeName(r)}`, {
         description: res.request.status === "CLOSED" ? "The request is complete." : "It closes once the bill and expenses are in.",
       });
       qc.invalidateQueries({ queryKey: ["payment-requests"] });
       qc.invalidateQueries({ queryKey: ["banks"] });
-      onPaid();
+      onDone();
     },
     onError: (err) => {
       setError(apiErrorMessage(err, "Could not mark it paid"));
       // The QR may have been replaced while this was open: show the one saved now.
-      if (r.qr) qc.invalidateQueries({ queryKey: ["payment-requests", "detail", r.id] });
+      if (qr) qc.invalidateQueries({ queryKey: ["payment-requests", "detail", r.id] });
     },
   });
 
+  const approve = useMutation({
+    mutationFn: () => paymentAction(r.id, "APPROVE", { bank_id: bank, note: note.trim() || null }),
+    onSuccess: () => {
+      toast.success(`Approved: ${formatRupees(r.amount)} for ${payeeName(r)}`, { description: "It waits in To Pay." });
+      qc.invalidateQueries({ queryKey: ["payment-requests"] });
+      onDone();
+    },
+    onError: (err) => setError(apiErrorMessage(err, "Could not approve it")),
+  });
+  const busy = run.isPending || approve.isPending;
+
+  const approveOnly = () => {
+    setError(null);
+    if (!bank) return setError("Pick the bank this is paid from.");
+    if (r.fallback_reason_required && !note.trim()) return setError("Give a reason for covering Cost Control.");
+    approve.mutate();
+  };
+
   const submit = () => {
     setError(null);
-    let to: Record<string, unknown> = r.qr ? { qr_id: r.qr.id } : {};
+    let to: Record<string, unknown> = qr ? { qr_id: qr.id } : {};
     if (asksNumber) {
       const read = readMobile(mobile);
       if ("error" in read) return setError(read.error);
@@ -65,65 +127,52 @@ export function PayPanel({ request: r, onPaid, onReject, onReturn }: { request: 
   };
 
   return (
-    <section className="flex flex-wrap gap-4 sm:flex-nowrap" aria-label="Pay">
-      {r.qr && (
-        <div className="grid shrink-0 justify-items-center gap-1 max-sm:w-full">
-          <QrPicture src={fileUrl(r.qr.url)} name={payeeName(r)} className="h-32 w-32" />
-          <span className="text-xs text-muted-foreground">Scan To Pay</span>
+    <section className="grid gap-2" aria-label="Pay">
+      <div className={cn("grid grid-cols-2 gap-3", asksNumber ? "sm:grid-cols-4" : "sm:grid-cols-3")}>
+        {asksNumber && <div className="max-sm:col-span-2"><MobileField value={mobile} onChange={setMobile} /></div>}
+        <div className="grid content-start gap-1.5">
+          <Label htmlFor="pay-amount">Amount Paid (₹)</Label>
+          <Input id="pay-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
+        </div>
+        <div className="grid content-start gap-1.5 max-sm:order-first max-sm:col-span-2">
+          <Label htmlFor="pay-bank">Pay From</Label>
+          <BankSelect id="pay-bank" value={bank} onChange={setBank} paying={Number.isFinite(paid) ? paid : 0} />
+        </div>
+        <div className="grid content-start gap-1.5">
+          <Label htmlFor="pay-ref">
+            UTR <span className="font-normal text-muted-foreground">(Optional)</span>
+          </Label>
+          <Input id="pay-ref" value={reference} maxLength={64} onChange={(e) => setReference(e.target.value)} />
+        </div>
+      </div>
+      {needsNote && (
+        <div className="grid items-center gap-1.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3">
+          <Label htmlFor="pay-note">{short ? `Why ${formatRupees(r.amount - paid)} less is paid` : "Reason for covering Cost Control"}</Label>
+          <Input id="pay-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </div>
       )}
-      <div className="grid min-w-0 flex-1 content-between gap-2">
-        <div className={cn("grid gap-3", asksNumber ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3")}>
-          {asksNumber && <MobileField value={mobile} onChange={setMobile} />}
-          <div className="grid content-start gap-1.5">
-            <Label htmlFor="pay-amount">Amount Paid (₹)</Label>
-            <Input id="pay-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
-          </div>
-          <div className="grid content-start gap-1.5">
-            <Label htmlFor="pay-bank">Pay From</Label>
-            <BankSelect id="pay-bank" value={bank} onChange={setBank} paying={Number.isFinite(paid) ? paid : 0} />
-          </div>
-          <div className="grid content-start gap-1.5">
-            <Label htmlFor="pay-ref">
-              UTR <span className="font-normal text-muted-foreground">(Optional)</span>
-            </Label>
-            <Input id="pay-ref" value={reference} maxLength={64} onChange={(e) => setReference(e.target.value)} />
-          </div>
-        </div>
-        {needsNote && (
-          <div className="grid items-center gap-1.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3">
-            <Label htmlFor="pay-note">{short ? `Why ${formatRupees(r.amount - paid)} less is paid` : "Reason for covering Cost Control"}</Label>
-            <Input id="pay-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
-          </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <div data-dialog-footer="" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+        {onReject && (
+          <Button variant="outline" className="text-destructive hover:text-destructive" disabled={busy} onClick={onReject}>
+            Reject
+          </Button>
         )}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
-            Pay {payeeName(r)}
-            {r.upi_id && (
-              <>
-                <span className="as-typed break-all font-semibold tabular-nums">{payeeText(r)}</span>
-                <CopyButton value={r.upi_id} what={UPI_METHOD_LABELS[r.upi_method]} />
-              </>
-            )}
-          </p>
-          <div data-dialog-footer="" className="ml-auto flex flex-wrap justify-end gap-2">
-            {onReject && (
-              <Button variant="outline" className="text-destructive hover:text-destructive" disabled={run.isPending} onClick={onReject}>
-                Reject
-              </Button>
-            )}
-            {onReturn && (
-              <Button variant="outline" className={SEND_BACK} disabled={run.isPending} onClick={onReturn}>
-                Send Back
-              </Button>
-            )}
-            <Button onClick={submit} disabled={run.isPending}>
-              {run.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden />}
-              Mark As Paid
-            </Button>
-          </div>
-        </div>
+        {onReturn && (
+          <Button variant="outline" className={SEND_BACK} disabled={busy} onClick={onReturn}>
+            Send Back
+          </Button>
+        )}
+        {approving && (
+          <Button variant="outline" className="border-primary/60 text-primary hover:text-primary" disabled={busy} onClick={approveOnly}>
+            {approve.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
+            Approve Only
+          </Button>
+        )}
+        <Button className={cn(!approving && "max-sm:col-span-2")} onClick={submit} disabled={busy}>
+          {run.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="mr-2 h-4 w-4" aria-hidden />}
+          {approving ? "Approve And Pay" : "Mark As Paid"}
+        </Button>
       </div>
     </section>
   );

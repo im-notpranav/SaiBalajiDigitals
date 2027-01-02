@@ -21,6 +21,7 @@ import { objectStore } from "../utils/object-store";
 import { cleanFileName, contentDisposition, detectFileType } from "../utils/payment-files";
 import { notifyRole, notifyUser } from "../services/notifications.service";
 import { receiptAddresses, sendReceipt } from "../services/email/client-money";
+import { billTags, TAG_FIELDS } from "../utils/bill-tags";
 import { csmBillScope, toBillRows } from "./billing.controller";
 import { billRefusal, raiseBill } from "./orders.controller";
 
@@ -69,7 +70,8 @@ const MONEY_SELECT = {
   billRequests: { where: { status: { in: ["REQUESTED", "SUBMITTED", "RETURNED"] as BillRequestStatus[] } }, select: { id: true }, take: 1 },
   items: { select: { id: true, redo_of_id: true, redo_kind: true, redo_state: true, is_transport: true, order_store_id: true, installed_at: true, amount: true, remarks: true, remarks_confirmed: true, adjustment_amount: true, original_amount: true } },
   adjustments: { where: { status: "Approved" as const }, select: { type: true, amount: true, status: true, order_store_id: true } },
-  invoices: { select: { bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true } },
+  cancelled_at: true,
+  invoices: { select: { ...TAG_FIELDS, amount_received: true } },
   payments: { select: { amount: true, paid_on: true } },
   stores: { select: { id: true, store_name: true, installed_at: true } },
 } satisfies Prisma.OrderSelect;
@@ -109,6 +111,7 @@ export const listPaymentOrders = async (req: Request, res: Response) => {
         can_remind: billable && !o.billRequests.length && !!o.created_by && !!o.creator?.is_active,
         reminded_at: o.invoice_reminded_at,
         store_count: o.stores.length, stores_installed: o.stores.filter((s) => s.installed_at).length,
+        bill_tags: billTags(o),
         value: f.value, billed: f.billed, paid: f.received, advance: f.advance, balance: f.short, state,
         cash_contact: contacts.get(o.id) ?? null,
         not_billed: notBilled.has(o.client_name.toLowerCase()),
@@ -381,7 +384,8 @@ const requestInclude = {
       items: true,
       adjustments: { where: { status: "Approved" as const } },
       stores: { select: { id: true, s_no: true, store_name: true, location: true, installed_at: true, invoice_id: true }, orderBy: { s_no: "asc" as const } },
-      invoices: { select: { id: true, bill_amount: true, tax_amount: true, ...CREDIT_FIELDS, amount_received: true } },
+      cancelled_at: true,
+      invoices: { select: { id: true, ...TAG_FIELDS, amount_received: true } },
     },
   },
   csm: { select: { id: true, name: true } },
@@ -401,6 +405,7 @@ function requestOut(r: RequestRow) {
     file_name: r.file_name, file_size: r.file_size, invoice: r.invoice, papers: r.attachments,
     days_waiting: businessDaysBetween(r.created_at, r.decided_at ?? new Date()),
     order_value: billingFigures(order).value,
+    bill_tags: billTags(order),
     can_bill_now: authorisedRoom(order),
     lines_installed: order.items.filter((i) => i.installed_at).length,
     line_count: order.items.length,
@@ -590,6 +595,7 @@ const billBody = z.object({
   tax_amount: z.coerce.number({ invalid_type_error: "Enter the tax, or 0." }).finite().min(0, "The tax cannot be below zero.").max(99_999_999).multipleOf(0.01, "Use at most two decimals.").default(0),
   billing_date: z.coerce.date({ invalid_type_error: "Pick the bill date." }).refine((d) => d.getTime() <= Date.now() + 86_400_000, "The bill date cannot be in the future."),
   store_ids: z.array(z.number().int().positive()).max(500).default([]),
+  promo_name: z.string().trim().max(150, "The promo name can be up to 150 letters.").nullish(),
 });
 
 /** POST /api/billing/requests/:id/bill: Accounts raises the bill the CSM asked for. The file goes up first. */
@@ -600,10 +606,12 @@ export const makeRequestedBill = async (req: Request, res: Response) => {
     const b = read(billBody, req.body);
     if (!OPEN.includes(r.status as (typeof OPEN)[number])) throw new HttpError(409, "This request is already settled.");
     if (!r.file_name) throw new HttpError(400, "Attach the bill first.");
+    // The promo name is the bill's own; the request does not keep it.
+    const { promo_name: _promo, ...asked } = b;
     const invoice = await raiseBill(r.order_id, b, user, async (tx, invoiceId) => {
       const { count } = await tx.billRequest.updateMany({
         where: { id: r.id, status: { in: OPEN } },
-        data: { ...b, status: "CONFIRMED", decided_by: user.id, decided_at: new Date(), invoice_id: invoiceId },
+        data: { ...asked, status: "CONFIRMED", decided_by: user.id, decided_at: new Date(), invoice_id: invoiceId },
       });
       if (!count) throw new FinanceConflict("This bill was just made by someone else. Reload and check it.");
     });

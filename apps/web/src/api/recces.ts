@@ -48,6 +48,16 @@ export interface RecceInstall {
   finished_at: string | null;
 }
 
+/** Closed without an order (owner, 2027-01-02): it waits for none any more, until it is opened again. */
+export interface RecceClosed {
+  at: string;
+  by: string | null;
+  reason: string;
+}
+/** The reasons the owner named; the server takes only these. */
+export const RECCE_CLOSE_REASONS = ["Client Not Interested", "Not Required", "Done Elsewhere", "Other"] as const;
+export type RecceCloseReason = (typeof RECCE_CLOSE_REASONS)[number];
+
 export interface RecceChange {
   field: string;
   label: string;
@@ -105,6 +115,9 @@ export interface Recce {
   files: { pdf: number | null; pptx: number | null };
   file_name: string;
   install: RecceInstall | null;
+  closed: RecceClosed | null;
+  /** This person may close it and open it again: the client's CSM or the Admin. */
+  may_close: boolean;
   can_edit: boolean;
   missing: string[];
 }
@@ -137,6 +150,8 @@ export interface RecceRow {
   order: { id: number; order_no: string } | null;
   /** Its installation: asked for, finished, or null when nobody asked. */
   install: "OPEN" | "DONE" | null;
+  closed: RecceClosed | null;
+  may_close: boolean;
   created_at: string;
   updated_at: string;
   submitted_at: string | null;
@@ -186,6 +201,8 @@ export interface WorkInput {
 export interface RecceFilters {
   status?: RecceStatus | "";
   files?: "available" | "cleared" | "";
+  /** No order from it yet, or closed without one. */
+  order?: "waiting" | "closed" | "";
   /** Given out from the office and not submitted yet. */
   assigned?: "1";
   /** Submitted, photos still there, no installation asked for. */
@@ -276,6 +293,11 @@ export const submitRecce = (id: number) =>
   apiFetch<Recce>(`/recces/${id}/submit`, { method: "POST" });
 export const linkRecceOrder = (id: number, order_no: string | null) =>
   apiFetch<Recce>(`/recces/${id}/order`, { method: "PUT", data: { order_no } });
+
+export const closeRecce = (id: number, body: { reason: RecceCloseReason; note?: string }) =>
+  apiFetch<Recce>(`/recces/${id}/close`, { method: "POST", data: body });
+export const reopenRecce = (id: number) =>
+  apiFetch<Recce>(`/recces/${id}/reopen`, { method: "POST" });
 
 /** The file name from Content-Disposition: the UTF-8 filename* when given, else the plain one. */
 export function nameFromHeader(cd: string): string | null {

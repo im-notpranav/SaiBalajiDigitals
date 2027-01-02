@@ -47,7 +47,8 @@ export function BillPapersDialog({ ids, title, now, onClose, onSaved }: { ids: n
       ),
     onSuccess: ({ count }) => {
       toast.success(count === 1 ? "Saved" : `${count} bills saved`);
-      for (const key of ["order-credits", "billing-bills", "register"]) void qc.invalidateQueries({ queryKey: [key] });
+      // The lists and the order too: their 2nd Copy Pending tag goes with the paper.
+      for (const key of ["order-credits", "billing-bills", "register", "order", "orders", "payment-orders", "billing-to-bill", "bill-requests"]) void qc.invalidateQueries({ queryKey: [key] });
       onSaved?.();
       onClose();
     },

@@ -78,19 +78,6 @@ export type DecisionBody = MasterEntryInput & {
 export const decideApproval = (source: ApprovalSource, id: number, action: "approve" | "reject" | "back", data: DecisionBody = {}) =>
   apiFetch<Decision>(`/approvals/${source}/${id}/${action === "approve" ? "approve" : "reject"}`, { method: "POST", data: action === "back" ? { ...data, send_back: true } : data });
 
-/** A payment's bill, opened in a new tab. The tab opens first, so a pop-up blocker lets it through. */
-export async function openApprovalFile(url: string) {
-  const tab = window.open("", "_blank");
-  try {
-    const href = URL.createObjectURL(await apiFetch<Blob>(url, { responseType: "blob" }));
-    if (tab) tab.location.href = href;
-    setTimeout(() => URL.revokeObjectURL(href), 60_000);
-  } catch (err) {
-    tab?.close();
-    throw err;
-  }
-}
-
 /* ------------------------------------------------------------ the Permission menu */
 
 export interface PermissionKind {

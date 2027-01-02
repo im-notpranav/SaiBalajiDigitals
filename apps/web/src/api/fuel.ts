@@ -29,6 +29,9 @@ export interface FuelFillRow {
   litres: number;
   amount: number;
   full_tank: boolean;
+  /** On the pump's paper; both optional (owner, 2027-01-02). */
+  bill_no: string | null;
+  voucher_no: string | null;
   notes: string | null;
   substitution_reason?: string | null;
   /** km since the last full fill, and the km per litre; null for a part fill or the first one. */
@@ -71,6 +74,8 @@ export interface NewFuelFill {
   litres: number;
   amount: number;
   full_tank: boolean;
+  bill_no?: string;
+  voucher_no?: string;
   notes?: string;
   substitution_reason?: string;
   /** Each photo as base64. */

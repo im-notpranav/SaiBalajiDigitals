@@ -72,7 +72,7 @@ export const myMonthExport = async (req: Request, res: Response) => {
       user.role === "DRIVER"
         ? prisma.fuelFill.findMany({
             where: { driver_id: user.id, filled_on: { gte: from, lte: to } },
-            select: { id: true, vehicle_id: true, filled_on: true, odometer_km: true, litres: true, amount: true, full_tank: true, vehicle: { select: { reg_no: true } } },
+            select: { id: true, vehicle_id: true, filled_on: true, odometer_km: true, litres: true, amount: true, full_tank: true, bill_no: true, voucher_no: true, vehicle: { select: { reg_no: true } } },
             orderBy: { odometer_km: "asc" },
           })
         : Promise.resolve([]),
@@ -154,6 +154,8 @@ export const myMonthExport = async (req: Request, res: Response) => {
           Litres: Number(f.litres),
           Amount: Number(f.amount),
           "Full tank": f.full_tank ? "Yes" : "No",
+          "Bill number": f.bill_no ?? "",
+          "Voucher number": f.voucher_no ?? "",
           "km since last full": mileage.get(f.id)?.km ?? "",
           "km per litre": mileage.get(f.id)?.kmpl ?? "",
         })),

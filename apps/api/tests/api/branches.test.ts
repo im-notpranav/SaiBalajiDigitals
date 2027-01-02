@@ -121,7 +121,9 @@ describe("the Branches page", () => {
   it("lists the three branches to admins alone", async () => {
     const res = await as(admin).get("/api/branches");
     expect(res.status).toBe(200);
-    expect(res.body.branches.map((b: { name: string; is_active: boolean }) => [b.name, b.is_active])).toEqual([["Hyderabad", true], ["Vijayawada", false], ["Bangalore", false]]);
+    // Another file may have made a branch of its own in the shared database.
+    const ours = res.body.branches.filter((b: { code: string }) => ["HYD", "VJA", "BLR"].includes(b.code));
+    expect(ours.map((b: { name: string; is_active: boolean }) => [b.name, b.is_active])).toEqual([["Hyderabad", true], ["Vijayawada", false], ["Bangalore", false]]);
     expect(res.body.branches[0].staff).toBeGreaterThan(0);
     for (const u of [csm, head]) expect((await as(u).get("/api/branches")).status).toBe(403);
   });

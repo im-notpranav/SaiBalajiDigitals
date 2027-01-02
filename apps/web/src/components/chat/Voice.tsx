@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { fetchChatVoice } from "@/api/chat";
 import { Button } from "@/components/ui/button";
 import { friendlyError } from "@/lib/friendly-error";
+import { useHoldPage } from "@/lib/keep-page";
 import { cn } from "@/lib/utils";
 
 /** Voice messages in staff chat (owner, 2026-12-27): up to 3 minutes, deleted with their message. */
@@ -40,6 +41,7 @@ function micProblem(e: unknown) {
 export function useVoiceRecorder(onSend: (clip: VoiceClip) => void) {
   const [state, setState] = useState<"idle" | "asking" | "recording" | "ready">("idle");
   const [seconds, setSeconds] = useState(0);
+  useHoldPage(state !== "idle");
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const started = useRef(0);

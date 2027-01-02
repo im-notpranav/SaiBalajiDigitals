@@ -3,8 +3,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { PanelRightOpen } from "lucide-react";
-import type { OrderItem, OrderStore } from "@sb-oms/shared-types";
+import type { Order, OrderItem, OrderStore } from "@sb-oms/shared-types";
 import { fetchOrder } from "@/api/orders";
+import { BillNumber } from "@/components/billing/BillNumber";
 import { OrderPapers } from "@/components/billing/BillPapers";
 import { ClientName } from "@/components/common/ClientName";
 import { Size } from "@/components/common/Size";
@@ -42,7 +43,6 @@ const REDO: Record<string, string> = { REPRINT: "Reprint", URGENT_REPRINT: "Urge
 function Body({ orderId }: { orderId: number }) {
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ["order", String(orderId)], queryFn: () => fetchOrder(orderId) });
   const order = data?.order;
-  const adjustments = (order?.adjustments ?? []).filter((a) => a.status === "Approved");
   return (
     <>
       <SheetHeader>
@@ -66,47 +66,55 @@ function Body({ orderId }: { orderId: number }) {
       ) : !order ? (
         <ErrorState title="Couldn't load the order" error={error} onRetry={() => refetch()} />
       ) : (
-        <div className="mt-4 space-y-4 text-sm">
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Fact label="Order value" value={inr(Number(order.total_amount ?? 0))} />
-            <Fact label="Stores" value={String(order.stores?.length ?? 0)} />
-            <Fact label="Lines" value={String(order.items.length)} />
-            <Fact label="Order PO" value={order.po_number || "–"} typed />
-          </dl>
-          {order.order_remark && <p className="rounded-lg bg-muted/50 px-3 py-2">{order.order_remark}</p>}
-          {(order.stores ?? []).map((s) => (
-            <StoreLines key={s.id} store={s} />
-          ))}
-          {adjustments.length > 0 && (
-            <section>
-              <h3 className="mb-1 text-xs font-semibold">Extra and less amounts</h3>
-              <ul className="divide-y rounded-lg border">
-                {adjustments.map((a) => (
-                  <li key={a.id} className="flex justify-between gap-3 px-3 py-2">
-                    <span className="min-w-0 break-words">{a.reason}</span>
-                    <span className="shrink-0 font-medium tabular-nums">{a.type === "LessAmount" ? "−" : "+"}{inr(Math.abs(Number(a.amount)))}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {(order.invoices ?? []).length > 0 && (
-            <section>
-              <h3 className="mb-1 text-xs font-semibold">Bills made so far</h3>
-              <ul className="divide-y rounded-lg border">
-                {order.invoices!.map((i) => (
-                  <li key={i.id} className="flex justify-between gap-3 px-3 py-2">
-                    <span className="as-typed font-mono">{i.invoice_no}</span>
-                    <span className="tabular-nums">{inr(Number(i.bill_amount))} + {inr(Number(i.tax_amount ?? 0))} tax = {inr(invoiceTotal(i))}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <OrderPapers orderId={orderId} readOnly />
-        </div>
+        <div className="mt-4"><OrderFacts order={order} /></div>
       )}
     </>
+  );
+}
+
+/** What the order holds. `billId`: shown inside that bill, which is then not a link to itself. */
+export function OrderFacts({ order, billId }: { order: Order; billId?: number }) {
+  const adjustments = (order.adjustments ?? []).filter((a) => a.status === "Approved");
+  return (
+    <div className="space-y-4 text-sm">
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Fact label="Order value" value={inr(Number(order.total_amount ?? 0))} />
+        <Fact label="Stores" value={String(order.stores?.length ?? 0)} />
+        <Fact label="Lines" value={String(order.items.length)} />
+        <Fact label="Order PO" value={order.po_number || "–"} typed />
+      </dl>
+      {order.order_remark && <p className="rounded-lg bg-muted/50 px-3 py-2">{order.order_remark}</p>}
+      {(order.stores ?? []).map((s) => (
+        <StoreLines key={s.id} store={s} />
+      ))}
+      {adjustments.length > 0 && (
+        <section>
+          <h3 className="mb-1 text-xs font-semibold">Extra and less amounts</h3>
+          <ul className="divide-y rounded-lg border">
+            {adjustments.map((a) => (
+              <li key={a.id} className="flex justify-between gap-3 px-3 py-2">
+                <span className="min-w-0 break-words">{a.reason}</span>
+                <span className="shrink-0 font-medium tabular-nums">{a.type === "LessAmount" ? "−" : "+"}{inr(Math.abs(Number(a.amount)))}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {(order.invoices ?? []).length > 0 && (
+        <section>
+          <h3 className="mb-1 text-xs font-semibold">Bills made so far</h3>
+          <ul className="divide-y rounded-lg border">
+            {order.invoices!.map((i) => (
+              <li key={i.id} className="flex justify-between gap-3 px-3 py-2">
+                {i.id === billId ? <span className="as-typed">{i.invoice_no} <span className="text-muted-foreground">(this bill)</span></span> : <BillNumber orderId={order.id} invoiceId={i.id} no={i.invoice_no} />}
+                <span className="tabular-nums">{inr(Number(i.bill_amount))} + {inr(Number(i.tax_amount ?? 0))} tax = {inr(invoiceTotal(i))}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <OrderPapers orderId={order.id} readOnly of={order} />
+    </div>
   );
 }
 

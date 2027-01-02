@@ -28,7 +28,7 @@ interface Person {
 }
 export interface MonthRow extends Person {
   marks: (Mark | null)[];
-  /** The days with a single punch: no way to tell how long they stayed. */
+  /** The days with a single punch, or only the one on the way out: no way to tell how long they stayed. */
   one_punch: number[];
   present: number;
   half: number;
@@ -117,7 +117,7 @@ export async function machineMonthOf(from: Date, to: Date) {
     rows.push({
       ...p,
       marks,
-      one_punch: (own ?? []).flatMap((d, i) => (d.source !== "PHONE" && d.cut === "ONE_PUNCH" ? [i] : [])),
+      one_punch: (own ?? []).flatMap((d, i) => (d.source !== "PHONE" && (d.cut === "ONE_PUNCH" || d.cut === "NO_IN") ? [i] : [])),
       present: count("P", "WOP", "HP"),
       half: count("HD"),
       absent: count("A"),

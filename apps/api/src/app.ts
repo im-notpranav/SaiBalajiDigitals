@@ -162,6 +162,8 @@ import navRoutes from "./routes/nav.routes";
 import myRequestsRoutes from "./routes/my-requests.routes";
 import approvalsHistoryRoutes from "./routes/approvals-history.routes";
 import pendingTasksRoutes from "./routes/pending-tasks.routes";
+import pettyCashRoutes from "./routes/petty-cash.routes";
+import inventoryRoutes from "./routes/inventory.routes";
 import { publicFile as recceShareFile } from "./controllers/recce.controller";
 
 app.use("/api/auth", authRoutes);
@@ -222,6 +224,8 @@ app.use("/api/nav", navRoutes);
 app.use("/api/my-requests", myRequestsRoutes);
 app.use("/api/approvals-history", approvalsHistoryRoutes);
 app.use("/api/pending-tasks", pendingTasksRoutes);
+app.use("/api/petty-cash", pettyCashRoutes);
+app.use("/api/inventory", inventoryRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/attendance-requests", attendanceRequestsRoutes);
 app.use("/api/payroll", payrollRoutes);

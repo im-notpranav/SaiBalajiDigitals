@@ -11,7 +11,6 @@ import { PAYMENT_STATUS_LABELS, formatRupees, payeeName, paymentAction, type Pay
 import { useAuth } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 import { AttachmentsPanel } from "./AttachmentsPanel";
-import { BankSelect } from "./Banks";
 import { RequestFields, draftFrom, payeeText, qrOfDraft, readDraft, type QrChoice, type RequestDraft } from "./PaymentBits";
 
 export const ACTION_LABELS: Record<PaymentActionName, string> = {
@@ -24,7 +23,7 @@ export const ACTION_LABELS: Record<PaymentActionName, string> = {
   CLOSE: "Close",
 };
 
-/** Confirm an action, collecting what it needs: a reason, the bank, or corrections. */
+/** Confirm an action, collecting what it needs: a reason or corrections. Approving for Cost Control and paying are in PayPanel. */
 export function PaymentActionDialog({
   request,
   action,
@@ -42,7 +41,6 @@ export function PaymentActionDialog({
 }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
-  const [bank, setBank] = useState<number | null>(null);
   const [draft, setDraft] = useState<RequestDraft>(draftFrom(request));
   const [error, setError] = useState<string | null>(null);
   const me = useAuth().user?.id;
@@ -58,7 +56,6 @@ export function PaymentActionDialog({
   useEffect(() => {
     if (!action) return;
     setNote("");
-    setBank(null);
     setDraft(draftFrom(request));
     setError(null);
     // Only when the window opens: saving a QR in it reloads the request, and must not undo what was typed.
@@ -79,7 +76,6 @@ export function PaymentActionDialog({
   });
 
   if (!action) return null;
-  const picksBank = action === "APPROVE" && request.status === "CCM_REVIEW";
   /** Money left over, or overspent: closing says how it was settled. */
   const balance = action === "CLOSE" ? (request.expense.balance ?? 0) : 0;
   const reasonRequired = request.fallback_reason_required || balance !== 0 ||
@@ -106,9 +102,8 @@ export function PaymentActionDialog({
       if ("error" in read) return setError(read.error);
       return run.mutate({ ...read.input, note: note.trim() || null });
     }
-    if (picksBank && !bank) return setError("Choose the bank this is paid from.");
     if (reasonRequired && !note.trim()) return setError(balance ? "Say how the balance was settled." : action === "RETURN" ? "Write what needs to be corrected." : "Give a reason.");
-    run.mutate({ note: note.trim() || null, ...(picksBank ? { bank_id: bank } : {}), ...(balance ? { balance_note: note.trim() } : {}) });
+    run.mutate({ note: note.trim() || null, ...(balance ? { balance_note: note.trim() } : {}) });
   };
 
   const descriptions: Record<PaymentActionName, string> = {
@@ -140,12 +135,6 @@ export function PaymentActionDialog({
         </DialogHeader>
 
         <div className="grid gap-3">
-          {picksBank && (
-            <div className="grid gap-1.5">
-              <Label htmlFor="pr-act-bank">Pay from</Label>
-              <BankSelect id="pr-act-bank" value={bank} onChange={setBank} paying={request.amount} />
-            </div>
-          )}
           {action === "RESUBMIT" && (
             <>
               {toCorrect && <p className="as-typed max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-orange-400/60 bg-orange-500/10 px-3 py-2 text-sm">{toCorrect}</p>}

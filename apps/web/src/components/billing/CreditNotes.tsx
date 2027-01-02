@@ -1,20 +1,22 @@
-import { useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { CheckCircle2, FileMinus2, Loader2, Pencil, Plus, Send, X } from "lucide-react";
+import { CheckCircle2, FileMinus2, Loader2, Pencil, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import {
-  askCreditNote,
   decideCreditNote,
   fetchCreditNotes,
   fetchOrderCredits,
   issueCreditNote,
+  openNoteFile,
+  removeNoteFile,
   type CreditBill,
-  type CreditKind,
   type CreditNote,
   type CreditStatus,
   type CreditView,
+  type OrderCredits,
 } from "@/api/creditNotes";
+import { opensInTab } from "@/api/accounts";
 import { SENT_BACK, AnswerDialog, answered, SendBackButton, type Answer } from "@/components/approvals/AnswerDialog";
 import { SentBackNote } from "@/components/approvals/SentBackNote";
 import type { Again } from "@/api/sentBack";
@@ -23,7 +25,9 @@ import { useTableTools } from "@/components/common/TableTools";
 import { ViewTabs } from "@/components/common/ViewTabs";
 import { ScrollTable } from "@/components/dashboard/DashboardBits";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
+import { NameText } from "@/components/common/NameText";
 import { BranchTag } from "@/components/orders/BranchTag";
+import { OfOrder } from "@/components/orders/OfOrder";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -32,18 +36,20 @@ import { ROW_CLASS, rowOpen } from "@/hooks/useRowLink";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
 import { inr } from "@/lib/format";
+import { askConfirm } from "@/lib/title-case";
 import { cn } from "@/lib/utils";
+import { BillNumber } from "./BillNumber";
 import { BillPapersDialog, PapersLine } from "./BillPaperMarks";
+import { FileBox } from "./BillPapers";
+import { CREDIT_KIND, CreditNoteForm, refreshCredits, sendNoteFiles } from "./CreditNoteForm";
 
 /**
  * Credit notes (owner, 2026-12-30): the CSM asks on the order, the Admin approves, and the
  * Accountant issues it with its number and date. The bill's figures move only when it is issued.
+ * The Accountant asks for them too; with the number and date given, approval issues it at once
+ * (owner, 2027-01-02).
  */
 
-const KIND: Record<CreditKind, { label: string; about: string }> = {
-  REBILL: { label: "Bill the work again", about: "The work goes back to be billed again, on a new bill." },
-  REDUCE: { label: "Lower the bill for good", about: "The client pays less, and the work is not billed again." },
-};
 const STATUS: Record<CreditStatus, { label: string; cls: string }> = {
   REQUESTED: { label: "Waiting for the Admin", cls: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-400" },
   APPROVED: { label: "To be issued", cls: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400" },
@@ -52,35 +58,34 @@ const STATUS: Record<CreditStatus, { label: string; cls: string }> = {
   CANCELLED: { label: "Cancelled", cls: "border-muted bg-muted text-muted-foreground" },
 };
 const day = (iso: string | null) => (iso ? format(new Date(iso), "dd MMM yyyy") : "–");
-const Status = ({ status, back }: { status: CreditStatus; back?: boolean }) => (
+/** "2 line items", or "Lump sum". */
+const forWhat = (n: CreditNote) => (n.lines.length ? `${n.lines.length} line ${n.lines.length === 1 ? "item" : "items"}` : "Lump sum");
+export const CreditStatusTag = ({ status, back }: { status: CreditStatus; back?: boolean }) => (
   <span className={cn("whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium", back ? SENT_BACK.cls : STATUS[status].cls)}>{back ? SENT_BACK.label : STATUS[status].label}</span>
 );
-export const refreshCredits = (qc: QueryClient) => {
-  for (const key of ["order-credits", "credit-notes", "order", "orders", "admin-waiting", "billing-bills", "billing-to-bill", "accountant-dashboard", "csm-targets", "top-clients", "register"])
-    void qc.invalidateQueries({ queryKey: [key] });
-};
-
 /* ------------------------------------------------------------------ on the order */
 
 /** The order's bills with their second copy, GRN and credit notes. */
-export function OrderCreditNotes({ orderId, orderNo }: { orderId: number; orderNo: string }) {
+export function OrderCreditNotes({ orderId }: { orderId: number }) {
   const { user } = useAuth();
   const { data } = useQuery({ queryKey: ["order-credits", orderId], queryFn: () => fetchOrderCredits(orderId) });
   const [asking, setAsking] = useState<CreditBill | null>(null);
   const [papers, setPapers] = useState<CreditBill | null>(null);
-  const [open, setOpen] = useState<CreditNote | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
   if (!data?.bills.length) return null;
+  // Read from the list, so a file just attached shows in the open note.
+  const open = data.bills.flatMap((b) => b.notes).find((n) => n.id === openId);
   const marks = user?.role === "ACCOUNTS" || user?.role === "ADMIN";
   return (
     <section className="surface-panel p-3 sm:p-4" aria-labelledby={`credits-${orderId}`}>
-      <h2 id={`credits-${orderId}`} className="text-sm font-semibold">Credit notes and bill papers</h2>
+      <h2 id={`credits-${orderId}`} className="text-sm font-semibold">Credit notes and bill papers<OfOrder orderNo={data.order_no} client={data.client_name} person={data.cash_name} /></h2>
       <ul className="mt-2 divide-y border-t text-sm">
         {data.bills.map((b) => (
           <li key={b.id} className="py-3">
             <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
               <div className="min-w-0 flex-1 basis-60">
                 <p>
-                  <span className="font-semibold">Bill {b.invoice_no}</span> <span className="tabular-nums">{inr(b.payable)}</span>
+                  <span className="font-semibold">Bill <BillNumber orderId={orderId} invoiceId={b.id} no={b.invoice_no} className="font-semibold" /></span> <span className="tabular-nums">{inr(b.payable)}</span>
                   {b.credited > 0 && <span className="text-xs text-muted-foreground"> after {inr(b.credited)} of credit notes</span>}
                 </p>
                 <PapersLine of={b} />
@@ -101,13 +106,13 @@ export function OrderCreditNotes({ orderId, orderNo }: { orderId: number; orderN
             {b.notes.length > 0 && (
               <ul className="mt-2 grid gap-1.5">
                 {b.notes.map((n) => (
-                  <li key={n.id} {...rowOpen(() => setOpen(n))} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 hover:bg-blue-500/5", ROW_CLASS)}>
+                  <li key={n.id} {...rowOpen(() => setOpenId(n.id))} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 hover:bg-blue-500/5", ROW_CLASS)}>
                     <FileMinus2 className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" aria-hidden />
                     <span className="font-semibold tabular-nums">{inr(n.total)}</span>
                     <span className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
-                      {n.note_no ? `${n.note_no}, ${day(n.issued_on)}. ` : ""}{KIND[n.kind].label}. <span className="as-typed">{n.reason}</span>
+                      {n.issued_at ? `${n.note_no}, ${day(n.issued_on)}. ` : ""}{forWhat(n)}. {CREDIT_KIND[n.kind].label}. <span className="as-typed">{n.reason}</span>
                     </span>
-                    <Status status={n.status} back={n.sent_back} />
+                    <CreditStatusTag status={n.status} back={n.sent_back} />
                   </li>
                 ))}
               </ul>
@@ -115,19 +120,17 @@ export function OrderCreditNotes({ orderId, orderNo }: { orderId: number; orderN
           </li>
         ))}
       </ul>
-      {asking && <AskCreditNote key={asking.id} bill={asking} orderNo={orderNo} canRebill={data.can_rebill} direct={user?.role === "ADMIN"} onClose={() => setAsking(null)} />}
+      {asking && <AskDialog key={asking.id} credits={data} billId={asking.id} onClose={() => setAsking(null)} />}
       {papers && <BillPapersDialog key={papers.id} ids={[papers.id]} title={`Bill ${papers.invoice_no}`} now={papers} onClose={() => setPapers(null)} />}
-      {open && <CreditNoteDialog key={`${open.id}-${open.status}`} note={open} onClose={() => setOpen(null)} />}
+      {open && <CreditNoteDialog key={`${open.id}-${open.status}`} note={open} onClose={() => setOpenId(null)} />}
     </section>
   );
 }
 
 /** One sent back: the same form on the same bill, with what was asked for. */
 export function CreditNoteAgain({ back, onClose }: { back: Again<"credit_note">; onClose: () => void }) {
-  const { user } = useAuth();
   const { data, error, refetch } = useQuery({ queryKey: ["order-credits", back.ask.order_id], queryFn: () => fetchOrderCredits(back.ask.order_id) });
-  const bill = data?.bills.find((b) => b.id === back.ask.invoice_id);
-  if (bill) return <AskCreditNote bill={bill} orderNo={back.title} canRebill={data!.can_rebill} direct={user?.role === "ADMIN"} back={back} onClose={onClose} />;
+  if (data?.bills.some((b) => b.id === back.ask.invoice_id)) return <AskDialog credits={data} billId={back.ask.invoice_id} back={back} onClose={onClose} />;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
@@ -141,85 +144,69 @@ export function CreditNoteAgain({ back, onClose }: { back: Again<"credit_note">;
   );
 }
 
-function AskCreditNote({ bill, orderNo, canRebill, direct, back, onClose }: { bill: CreditBill; orderNo: string; canRebill: boolean; direct: boolean; back?: Again<"credit_note">; onClose: () => void }) {
-  const qc = useQueryClient();
-  const [kind, setKind] = useState<CreditKind>(back?.ask.kind ?? "REDUCE");
-  const [amount, setAmount] = useState(back ? String(back.ask.amount) : "");
-  const [reason, setReason] = useState(back?.ask.reason ?? "");
-  const value = Number(amount);
-  const over = value > bill.room + 0.005;
-  const ready = value > 0 && !over && reason.trim().length >= 3;
-  const save = useMutation({
-    mutationFn: () => askCreditNote({ invoice_id: bill.id, kind, amount: value, reason: reason.trim(), return_id: back?.id }),
-    onSuccess: () => {
-      toast.success(direct ? "Sent to Accounts to issue" : "Sent to the Admin", { description: "The bill changes once Accounts issues the credit note." });
-      refreshCredits(qc);
-      onClose();
-    },
-    onError: (e) => toast.error("Not sent", { description: friendlyError(e) }),
-  });
+/** The form in a dialog, as opened from the order and from a request sent back. */
+function AskDialog({ credits, billId, back, onClose }: { credits: OrderCredits; billId: number; back?: Again<"credit_note">; onClose: () => void }) {
   return (
-    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
-      <DialogContent className="max-w-lg">
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Credit note on bill {bill.invoice_no}</DialogTitle>
-          <DialogDescription>{orderNo}: up to {inr(bill.room)} before tax. The tax follows the bill.</DialogDescription>
+          <DialogTitle>Credit note on bill <span className="as-typed">{credits.bills.find((b) => b.id === billId)?.invoice_no}</span></DialogTitle>
+          <DialogDescription>{credits.order_no} · <ClientName name={credits.client_name} person={credits.cash_name} /></DialogDescription>
         </DialogHeader>
-        {back && <SentBackNote back={back} />}
-        <form
-          className="grid gap-4"
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            if (ready && !save.isPending) save.mutate();
-          }}
-        >
-          <fieldset className="grid gap-2">
-            <legend className="mb-1.5 text-xs font-medium">What happens to the work?</legend>
-            {(["REDUCE", "REBILL"] as const).map((k) => (
-              <label key={k} className={cn("flex items-start gap-2.5 rounded-lg border p-3 text-sm", kind === k && "border-primary bg-primary/5", k === "REBILL" && !canRebill ? "opacity-60" : "cursor-pointer")}>
-                <input type="radio" name="credit-kind" className="mt-0.5 h-4 w-4 accent-primary" checked={kind === k} disabled={k === "REBILL" && !canRebill} onChange={() => setKind(k)} />
-                <span>
-                  <span className="block font-medium">{KIND[k].label}</span>
-                  <span className="block text-xs text-muted-foreground">{k === "REBILL" && !canRebill ? "This order is closed. Reopen it first." : KIND[k].about}</span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          <label className="grid gap-1 text-xs font-medium">
-            Amount before tax (₹)
-            <Input type="number" inputMode="decimal" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required aria-invalid={over} autoFocus />
-          </label>
-          {over && <p role="alert" className="text-xs text-destructive">Only {inr(bill.room)} is left on this bill.</p>}
-          <label className="grid gap-1 text-xs font-medium">
-            Reason
-            <Textarea rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} required />
-          </label>
-          <DialogFooter className="gap-2 sm:space-x-0">
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>Close</Button>
-            <Button type="submit" disabled={!ready || save.isPending}>
-              {save.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />} {direct ? "Send to Accounts" : "Ask the Admin"}
-            </Button>
-          </DialogFooter>
-        </form>
+        <CreditNoteForm credits={credits} billId={billId} back={back} onDone={onClose} onCancel={onClose} />
       </DialogContent>
     </Dialog>
   );
 }
 
+/** The files of a credit note: open, attach while it stands, and take off until it is issued. */
+function NoteFiles({ note: n }: { note: CreditNote }) {
+  const qc = useQueryClient();
+  const add = useMutation({
+    mutationFn: (files: File[]) => sendNoteFiles(n.id, files),
+    onSuccess: (failed, files) => {
+      if (failed.length) toast.error("Not attached", { description: failed.join(" ") });
+      if (failed.length < files.length) toast.success("Files attached");
+    },
+    onSettled: () => refreshCredits(qc),
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => removeNoteFile(n.id, id),
+    onError: (e) => toast.error("Not removed", { description: friendlyError(e) }),
+    onSettled: () => refreshCredits(qc),
+  });
+  if (!n.files.length && !n.can_attach) return null;
+  return (
+    <FileBox
+      label="Files"
+      busy={add.isPending || remove.isPending}
+      files={n.files.map((f) => ({
+        key: f.id,
+        name: f.file_name,
+        size: f.size_bytes,
+        download: !opensInTab(f.mime),
+        onOpen: () => openNoteFile(n.id, f).catch((e) => toast.error("Couldn't open the file", { description: friendlyError(e) })),
+        onRemove: f.can_remove ? () => askConfirm(`Remove ${f.file_name}?`) && remove.mutate(f.id) : undefined,
+      }))}
+      onAdd={n.can_attach ? (files) => add.mutate(files) : undefined}
+    />
+  );
+}
+
 /** One credit note with what this person may do on it: approve, issue, reject or cancel. */
-function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () => void }) {
+export function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () => void }) {
   const qc = useQueryClient();
   const today = format(new Date(), "yyyy-MM-dd");
   const [saying, setSaying] = useState<Answer | "cancel" | null>(null);
   const [reason, setReason] = useState("");
-  const [no, setNo] = useState("");
+  const [no, setNo] = useState(n.note_no ?? "");
   const [on, setOn] = useState(today);
   const [tax, setTax] = useState(String(n.tax_amount));
   const act = useMutation({
     mutationFn: ({ how, text }: { how: "approve" | Answer | "cancel" | "issue"; text?: string }) =>
       how === "issue" ? issueCreditNote(n.id, { note_no: no.trim(), issued_on: on, tax_amount: Number(tax || 0) }) : decideCreditNote(n.id, how, text),
     onSuccess: (_, { how }) => {
-      toast.success(how === "reject" || how === "back" ? answered(how, n.asked_by?.name) : { approve: "Approved. Accounts has been told to issue it.", cancel: "Credit note cancelled", issue: `Credit note ${no.trim()} issued` }[how]);
+      toast.success(how === "reject" || how === "back" ? answered(how, n.asked_by?.name) : { approve: n.note_no ? `Approved. Credit note ${n.note_no} is issued.` : "Approved. Accounts has been told to issue it.", cancel: "Credit note cancelled", issue: `Credit note ${no.trim()} issued` }[how]);
       refreshCredits(qc);
       onClose();
     },
@@ -228,23 +215,25 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
   const busy = act.isPending;
   // Whoever asked may take it back without a reason; the Admin gives one.
   const needsReason = n.status !== "REQUESTED";
-  const facts: [string, string | null][] = [
+  const settledBy = n.status === "APPROVED" || n.status === "ISSUED" ? "Approved by" : n.sent_back ? "Sent back by" : n.status === "CANCELLED" ? "Cancelled by" : "Rejected by";
+  const facts: [string, ReactNode][] = [
     ["Order", n.order.order_no],
     ["CSM", n.order.csm_name],
-    ["Bill", `${n.bill.invoice_no}, ${day(n.bill.billing_date)}`],
+    ["Bill", <><BillNumber orderId={n.order.id} invoiceId={n.bill.id} no={n.bill.invoice_no} />, {day(n.bill.billing_date)}</>],
     ["Bill amount", `${inr(n.bill.total)}, ${inr(n.bill.received)} received`],
-    ["Credit before tax", inr(n.amount)],
+    ["Credit before tax", `${inr(n.amount)}, ${forWhat(n).toLowerCase()}`],
     ["Tax", inr(n.tax_amount)],
-    ["The work", KIND[n.kind].about],
+    ["The work", CREDIT_KIND[n.kind].about],
     ["Asked by", n.asked_by ? `${n.asked_by.name}, ${day(n.created_at)}` : null],
-    ["Decided by", n.decided_by ? `${n.decided_by.name}, ${day(n.decided_at)}` : null],
-    ["Issued", n.note_no ? `${n.note_no}, ${day(n.issued_on)}${n.issued_by ? ` by ${n.issued_by.name}` : ""}` : null],
+    [settledBy, n.decided_by ? `${n.decided_by.name}, ${day(n.decided_at)}` : null],
+    ["Number given", n.note_no && !n.issued_at ? <><span className="as-typed">{n.note_no}</span>, {day(n.issued_on)}</> : null],
+    ["Issued", n.issued_at ? `${n.note_no}, ${day(n.issued_on)}${n.issued_by ? ` by ${n.issued_by.name}` : ""}` : null],
   ];
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2">Credit note of {inr(n.total)} <Status status={n.status} back={n.sent_back} /></DialogTitle>
+          <DialogTitle className="flex flex-wrap items-center gap-2">Credit note of {inr(n.total)} <CreditStatusTag status={n.status} back={n.sent_back} /></DialogTitle>
           <DialogDescription><ClientName name={n.order.client_name} /></DialogDescription>
         </DialogHeader>
         <p className="as-typed break-words rounded-lg bg-muted/50 px-3 py-2 text-sm">{n.reason}</p>
@@ -256,6 +245,24 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
             </div>
           ))}
         </dl>
+        {n.lines.length > 0 && (
+          <section aria-label="Line items">
+            <h3 className="mb-1 text-xs font-semibold">Line items</h3>
+            <ul className="divide-y rounded-lg border text-sm">
+              {n.lines.map((l) => (
+                <li key={l.id} className="flex justify-between gap-3 px-3 py-2">
+                  <span className="min-w-0 break-words">
+                    <NameText>{l.media}</NameText>
+                    {l.store && <span className="block text-xs text-muted-foreground"><NameText>{l.store}</NameText>{l.s_no != null && `, line ${l.s_no}`}</span>}
+                  </span>
+                  <span className="shrink-0 font-medium tabular-nums">{inr(l.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <NoteFiles note={n} />
+        {n.can_decide && n.note_no && <p className="rounded-lg bg-blue-500/10 px-3 py-2 text-sm text-blue-800 dark:text-blue-300">Accounts gave its number and date, so approving issues it at once.</p>}
         {n.decision_note && <p className="as-typed break-words text-sm text-muted-foreground">{n.decision_note}</p>}
         {saying === "cancel" ? (
           <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (!busy && (!needsReason || reason.trim().length >= 3)) act.mutate({ how: "cancel", text: reason.trim() }); }}>
@@ -284,7 +291,7 @@ function CreditNoteDialog({ note: n, onClose }: { note: CreditNote; onClose: () 
             {n.can_cancel && <Button variant="outline" disabled={busy} onClick={() => setSaying("cancel")}>Cancel credit note</Button>}
             {n.can_decide && <Button variant="outline" disabled={busy} onClick={() => setSaying("reject")}><X aria-hidden /> Reject</Button>}
             {n.can_decide && <SendBackButton disabled={busy} onClick={() => setSaying("back")} />}
-            {n.can_decide && <Button disabled={busy} onClick={() => act.mutate({ how: "approve" })}>{busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} Approve</Button>}
+            {n.can_decide && <Button disabled={busy} onClick={() => act.mutate({ how: "approve" })}>{busy ? <Loader2 className="animate-spin" aria-hidden /> : <CheckCircle2 aria-hidden />} {n.note_no ? "Approve and Issue" : "Approve"}</Button>}
           </DialogFooter>
         )}
         {(saying === "reject" || saying === "back") && <AnswerDialog how={saying} what="this credit note" who={n.asked_by?.name} busy={busy} onSend={(text) => act.mutate({ how: saying, text })} onClose={() => setSaying(null)} />}
@@ -314,13 +321,13 @@ export function CreditNotesTable({ views = ["issue", "waiting", "done"] }: { vie
       CSM: (r) => r.order.csm_name,
       Client: (r) => r.order.client_name,
       Bill: (r) => r.bill.invoice_no,
-      For: (r) => KIND[r.kind].label,
+      For: (r) => CREDIT_KIND[r.kind].label,
       Amount: { number: (r) => r.total, unit: "₹" },
       Asked: { date: (r) => r.created_at },
-      "Credit note": (r) => r.note_no ?? "Not issued",
+      "Credit note": (r) => (r.issued_at && r.note_no) || "Not issued",
       Status: (r) => (r.sent_back ? SENT_BACK : STATUS[r.status]).label,
     },
-    { more: (r) => r.reason, placeholder: "Search order, client, bill or credit note" },
+    { more: (r) => `${r.reason} ${r.lines.map((l) => l.media).join(" ")}`, placeholder: "Search order, client, bill or credit note" },
   );
   const open = data?.notes.find((n) => n.id === openId);
   const deciding = (n: CreditNote) => n.can_decide || n.can_issue;
@@ -361,13 +368,13 @@ export function CreditNotesTable({ views = ["issue", "waiting", "done"] }: { vie
                       <div className="text-[11px] text-muted-foreground">{r.order.csm_name}</div>
                     </td>
                     <td className="px-4 py-2.5 text-xs"><ClientName name={r.order.client_name} /></td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-xs">{r.bill.invoice_no}<span className="block text-muted-foreground">{day(r.bill.billing_date)}</span></td>
-                    <td className="px-4 py-2.5 text-xs">{KIND[r.kind].label}<span className="as-typed block max-w-64 truncate text-muted-foreground" title={r.reason}>{r.reason}</span></td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-xs"><BillNumber orderId={r.order.id} invoiceId={r.bill.id} no={r.bill.invoice_no} /><span className="block text-muted-foreground">{day(r.bill.billing_date)}</span></td>
+                    <td className="px-4 py-2.5 text-xs">{CREDIT_KIND[r.kind].label}<span className="block text-muted-foreground">{forWhat(r)}{r.files.length > 0 && `, ${r.files.length} ${r.files.length === 1 ? "file" : "files"}`}</span><span className="as-typed block max-w-64 truncate text-muted-foreground" title={r.reason}>{r.reason}</span></td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right font-semibold tabular-nums">{inr(r.total)}<span className="block text-[11px] font-normal text-muted-foreground">{inr(r.amount)} before tax</span></td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">{day(r.created_at)}</td>
-                    {view === "done" && <td className="whitespace-nowrap px-4 py-2.5 text-xs">{r.note_no ? <>{r.note_no}<span className="block text-muted-foreground">{day(r.issued_on)}</span></> : "–"}</td>}
+                    {view === "done" && <td className="whitespace-nowrap px-4 py-2.5 text-xs">{r.issued_at ? <>{r.note_no}<span className="block text-muted-foreground">{day(r.issued_on)}</span></> : "–"}</td>}
                     <td className="px-4 py-2.5 text-right">
-                      {view === "done" ? <Status status={r.status} back={r.sent_back} /> : <Button size="sm" variant={deciding(r) ? "default" : "outline"} onClick={() => setOpenId(r.id)}>{r.can_issue ? "Issue" : r.can_decide ? "Check" : "Open"}</Button>}
+                      {view === "done" ? <CreditStatusTag status={r.status} back={r.sent_back} /> : <Button size="sm" variant={deciding(r) ? "default" : "outline"} onClick={() => setOpenId(r.id)}>{r.can_issue ? "Issue" : r.can_decide ? "Check" : "Open"}</Button>}
                     </td>
                   </tr>
                 ))}

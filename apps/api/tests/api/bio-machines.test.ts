@@ -230,6 +230,8 @@ describe("the month's sheet", () => {
       on2("8004", 3, "09:00", OFF), on2("8004", 8, "09:00", OFF),
     ]);
     month = await get();
+    // Other files have that day as a working one.
+    return async () => void (await prisma.publicHoliday.deleteMany({ where: { day: new Date(`${M}-10`) } }));
   });
 
   it("marks present, absent, Sunday, holiday and leave", () => {

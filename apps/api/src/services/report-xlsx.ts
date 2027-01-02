@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import type { Cell, Sheet } from "./styled-xlsx";
+import { isCentred } from "../utils/centred";
 import { titleCase } from "../utils/title-case";
 
 /**
@@ -24,6 +25,8 @@ export interface Style {
   fmt?: Format;
   border?: boolean;
   underline?: boolean;
+  /** A heading of a table: what stands under it follows the rule of utils/centred.ts. */
+  head?: boolean;
 }
 export interface XCell {
   /** The value, or what the formula comes to now. A day is YYYY-MM-DD with the "day" format. */
@@ -196,12 +199,33 @@ function sheetXml(x: XSheet, styles: Styles): string {
   );
 }
 
+/**
+ * Centres and makes bold what stands under a heading of the owner's list, in every table of every
+ * sheet (owner, 2027-01-02). Done here, so that no report can miss it. A table ends at an empty cell.
+ */
+function centreColumns(x: XSheet) {
+  const on = new Set<number>();
+  let above = 0;
+  for (const r of [...x.rows.keys()].sort((a, b) => a - b)) {
+    const row = x.rows.get(r)!;
+    for (const c of [...on]) if (r !== above + 1 || !row.has(c)) on.delete(c);
+    above = r;
+    for (const [c, cell] of row) {
+      if (cell.s?.head) {
+        if (isCentred(String(cell.v ?? ""))) on.add(c);
+        else on.delete(c);
+      } else if (on.has(c)) row.set(c, { ...cell, s: { ...cell.s, align: "center", bold: true } });
+    }
+  }
+}
+
 /** `names` are cells the formulas call by name, as `place()` writes them. */
 export async function reportWorkbook(sheets: XSheet[], names: Record<string, string> = {}): Promise<Buffer> {
   const zip = new JSZip();
   const styles = new Styles();
   const type = "application/vnd.openxmlformats-officedocument.spreadsheetml";
   const rel = "http://schemas.openxmlformats.org/package/2006/relationships";
+  sheets.forEach(centreColumns);
   sheets.forEach((s, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s, styles)));
   zip.file("xl/styles.xml", styles.xml());
   zip.file(
@@ -236,7 +260,7 @@ export async function reportWorkbook(sheets: XSheet[], names: Record<string, str
 export const S = {
   title: { bold: true, size: 15, color: WHITE, fill: BLUE } as Style,
   note: { fill: PALE_BLUE } as Style,
-  head: { bold: true, color: WHITE, fill: BLUE, align: "center", wrap: true, border: true } as Style,
+  head: { bold: true, color: WHITE, fill: BLUE, align: "center", wrap: true, border: true, head: true } as Style,
   link: { color: BLUE, underline: true, bold: true } as Style,
   section: { bold: true, size: 13, color: WHITE, fill: ORANGE } as Style,
 };
@@ -268,4 +292,36 @@ export function fromPlain(given: Sheet, name: string): XSheet {
   x.freeze = { rows: 3, cols: s.freeze ?? 0 };
   x.headRow = 3;
   return x;
+}
+
+/**
+ * Plain tables of named columns, each with its headings in the first row, as the older reports have
+ * them. Words of the app's own are written with capitals, as writeBook does it.
+ */
+export function rowSheets(given: { name: string; rows: Record<string, unknown>[] }[]): XSheet[] {
+  const naming = sheetNamer();
+  return given.map(({ name, rows }) => {
+    const x = new XSheet(naming(titleCase(name)));
+    if (!rows.length) {
+      x.columns = [{ width: 40 }];
+      return x.set(1, 1, { v: "Nothing In This Range.", s: S.head });
+    }
+    const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+    const labels = keys[0] === "Figure" || keys[0] === "Item";
+    x.columns = keys.map((k) => ({ width: Math.min(40, Math.max(k.length, ...rows.slice(0, 200).map((r) => String(r[k] ?? "").length)) + 3) }));
+    keys.forEach((k, i) => x.set(1, i + 1, { v: titleCase(k), s: S.head }));
+    x.heights.set(1, 32);
+    rows.forEach((r, n) =>
+      keys.forEach((k, i) => {
+        const v = r[k];
+        const number = typeof v === "number" && Number.isFinite(v);
+        const text = v == null ? null : v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v);
+        x.set(n + 2, i + 1, { v: number ? v : labels && i === 0 && text ? titleCase(text) : text, s: { border: true, align: number ? "right" : "left", wrap: !number } });
+      }),
+    );
+    x.freeze = { rows: 1, cols: 0 };
+    x.filter = `A1:${letter(keys.length)}${rows.length + 1}`;
+    x.headRow = 1;
+    return x;
+  });
 }

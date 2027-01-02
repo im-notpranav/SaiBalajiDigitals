@@ -16,6 +16,7 @@ import {
 } from "@/api/accounts";
 import { formatBytes } from "@/api/payments";
 import { Button } from "@/components/ui/button";
+import { OfOrder } from "@/components/orders/OfOrder";
 import { friendlyError } from "@/lib/friendly-error";
 import { askConfirm } from "@/lib/title-case";
 
@@ -53,7 +54,8 @@ interface BoxFile {
   onRemove?: () => void;
 }
 
-function Box({ label, files, busy, onAdd }: { label: string; files: BoxFile[]; busy?: boolean; onAdd?: (files: File[]) => void }) {
+/** One box of files: pick, open and remove. */
+export function FileBox({ label, files, busy, onAdd, taken = 0 }: { label: string; files: BoxFile[]; busy?: boolean; onAdd?: (files: File[]) => void; /** Files that count against the limit though they are not shown. */ taken?: number }) {
   return (
     <div className="min-w-0 rounded-lg border p-2.5" role="group" aria-label={label}>
       <div className="flex items-center justify-between gap-2">
@@ -69,7 +71,7 @@ function Box({ label, files, busy, onAdd }: { label: string; files: BoxFile[]; b
               aria-label={`Add files to ${label}`}
               className="sr-only"
               onChange={(e) => {
-                const picked = usable([...(e.target.files ?? [])], PAPERS_PER_BOX - files.length);
+                const picked = usable([...(e.target.files ?? [])], PAPERS_PER_BOX - files.length - taken);
                 e.target.value = "";
                 if (picked.length) onAdd(picked);
               }}
@@ -111,7 +113,7 @@ export function PickPapers({ value, onChange, busy }: { value: PickedPapers; onC
       <legend className="mb-1 text-xs font-medium">Papers for Accounts <span className="font-normal text-muted-foreground">(Optional)</span></legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {PAPER_KINDS.map(({ key, label }) => (
-          <Box
+          <FileBox
             key={key}
             label={label}
             busy={busy}
@@ -151,7 +153,7 @@ export function RequestPapers({ requestId, papers, canEdit }: { requestId: numbe
   return (
     <div className="grid gap-2 sm:grid-cols-2">
       {boxes.map(({ key, label, files }) => (
-        <Box
+        <FileBox
           key={key}
           label={label}
           busy={busy}
@@ -171,7 +173,7 @@ export function RequestPapers({ requestId, papers, canEdit }: { requestId: numbe
 }
 
 /** Every paper sent with the order's bill requests, the newest request first. Shows nothing when there are none. */
-export function OrderPapers({ orderId, readOnly }: { orderId: number; readOnly?: boolean }) {
+export function OrderPapers({ orderId, readOnly, of }: { orderId: number; readOnly?: boolean; /** Names the order in the heading. */ of?: { order_no: string; client_name?: string | null; cash_name?: string | null } }) {
   const { data } = useQuery({ queryKey: ["order-papers", orderId], queryFn: () => fetchOrderPapers(orderId) });
   const groups = (data ?? []).filter((g) => g.papers.length || (g.can_edit && !readOnly));
   if (!groups.length) return null;
@@ -181,6 +183,7 @@ export function OrderPapers({ orderId, readOnly }: { orderId: number; readOnly?:
         <section key={g.id} aria-label="Papers for Accounts">
           <h3 className="mb-1.5 text-xs font-semibold">
             Papers for Accounts
+            {of && <OfOrder orderNo={of.order_no} client={of.client_name} person={of.cash_name} className="text-xs" />}
             <span className="font-normal text-muted-foreground"> · {g.invoice_no ? `Bill ${g.invoice_no}` : `Requested ${format(new Date(g.created_at), "dd MMM yyyy")}`}</span>
           </h3>
           <RequestPapers requestId={g.id} papers={g.papers} canEdit={g.can_edit && !readOnly} />

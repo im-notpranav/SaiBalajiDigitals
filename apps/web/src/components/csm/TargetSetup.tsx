@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { fetchTargetSetup, previewPast, removeTarget, savePast, saveTarget, type PastPreviewRow, type SetupPerson } from "@/api/csmTargets";
+import { fetchTargetSetup, previewPast, removeTarget, savePast, saveTarget, type PastPreviewRow, type SetupPerson, type TargetBasis } from "@/api/csmTargets";
 import { ScrollTable } from "@/components/dashboard/DashboardBits";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { askConfirm } from "@/lib/title-case";
 import { cn } from "@/lib/utils";
 import { monthName } from "./Targets";
 
-/** Each CSM's salary and the target made from it. The Super Admin's alone (owner, 2026-12-30). */
+/** Each CSM's salary and target. The Super Admin's alone (owner, 2026-12-30). */
 const TH = "whitespace-nowrap px-4 py-2.5 font-medium text-muted-foreground";
 const NUM = "whitespace-nowrap px-4 py-2.5 text-right tabular-nums";
 const refresh = (qc: ReturnType<typeof useQueryClient>) => ["csm-target-setup", "csm-targets", "register"].forEach((key) => void qc.invalidateQueries({ queryKey: [key] }));
@@ -32,7 +32,7 @@ export function TargetSetup() {
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="min-w-60 flex-1 text-sm text-muted-foreground">The target is the monthly salary times 75. It carries on each month until you change it. Only you see the salaries.</p>
+        <p className="min-w-60 flex-1 text-sm text-muted-foreground">The target is the monthly salary times 75, an amount you type, or a number of orders. It carries on each month until you change it. Only you see the salaries.</p>
         <input
           ref={file}
           type="file"
@@ -54,7 +54,7 @@ export function TargetSetup() {
               <tr className="border-b bg-blue-500/5">
                 <th scope="col" className={cn(TH, "text-left")}>CSM</th>
                 <th scope="col" className={cn(TH, "text-right")}>Monthly salary</th>
-                <th scope="col" className={cn(TH, "text-right")}>Times</th>
+                <th scope="col" className={cn(TH, "text-left")}>Target by</th>
                 <th scope="col" className={cn(TH, "text-right")}>Monthly target</th>
                 <th scope="col" className={cn(TH, "text-left")}>From</th>
               </tr>
@@ -65,8 +65,8 @@ export function TargetSetup() {
                 <tr key={p.id} {...rowOpen(() => setOpen(p))} className={cn(ROW_CLASS, "border-b last:border-0 hover:bg-blue-500/5")}>
                   <td className="px-4 py-2.5 font-medium">{p.name}{!p.is_active && <span className="ml-2 text-xs text-muted-foreground">Left</span>}</td>
                   <td className={NUM}>{p.now?.salary ? inr(p.now.salary) : "–"}</td>
-                  <td className={NUM}>{p.now?.salary ? p.now.multiplier : "–"}</td>
-                  <td className={cn(NUM, "font-semibold")}>{p.now?.target ? inr(p.now.target) : <span className="font-normal text-orange-700 dark:text-orange-400">No target</span>}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5">{p.now?.target ? basisText(p.now) : "–"}</td>
+                  <td className={cn(NUM, "font-semibold")}>{p.now?.target ? goalText(p.now) : <span className="font-normal text-orange-700 dark:text-orange-400">No target</span>}</td>
                   <td className="whitespace-nowrap px-4 py-2.5 text-muted-foreground">{p.now ? monthName(p.now.from, true) : "–"}</td>
                 </tr>
               ))}
@@ -80,16 +80,26 @@ export function TargetSetup() {
   );
 }
 
+type Entry = NonNullable<SetupPerson["now"]>;
+const basisText = (e: Entry) => (e.basis === "SALARY" ? `Salary times ${e.multiplier}` : e.basis === "AMOUNT" ? "Typed amount" : "Number of orders");
+const goalText = (e: Entry) => (e.order_target ? `${e.order_target} orders` : inr(e.target));
+const BASES: { key: TargetBasis; label: string }[] = [{ key: "SALARY", label: "Salary times" }, { key: "AMOUNT", label: "Typed amount" }, { key: "ORDERS", label: "Number of orders" }];
+
 function TargetDialog({ p, month, onClose }: { p: SetupPerson; month: string; onClose: () => void }) {
   const qc = useQueryClient();
   const [from, setFrom] = useState(month);
   const [salary, setSalary] = useState(p.now?.salary ? String(p.now.salary) : "");
   const [times, setTimes] = useState(String(p.now?.multiplier ?? 75));
-  const ok = !!from && salary !== "" && Number(salary) >= 0 && Number(times) > 0;
+  const [basis, setBasis] = useState<TargetBasis>(p.now?.basis ?? "SALARY");
+  const [amount, setAmount] = useState(p.now?.basis === "AMOUNT" ? String(p.now.target) : "");
+  const [orders, setOrders] = useState(p.now?.order_target ? String(p.now.order_target) : "");
+  // Payroll reads the salary from here, so it is asked for whatever the target is made from.
+  const ok = !!from && salary !== "" && (basis === "SALARY" ? Number(salary) >= 0 : Number(salary) > 0) && (basis === "AMOUNT" ? Number(amount) > 0 : Number(times) > 0) && (basis !== "ORDERS" || (Number.isInteger(Number(orders)) && Number(orders) > 0));
+  const rupees = inr(Math.round(Number(salary) * Number(times) * 100) / 100);
   const save = useMutation({
-    mutationFn: () => saveTarget(p.id, { from, salary: Number(salary), multiplier: Number(times) }),
-    onSuccess: ({ target }) => {
-      toast.success(target ? `Target of ${p.name} is ${inr(target)} from ${monthName(from)}` : `${p.name} has no target from ${monthName(from)}`);
+    mutationFn: () => saveTarget(p.id, { from, salary: Number(salary), multiplier: Number(times) || 75, basis, target: basis === "AMOUNT" ? Number(amount) : null, order_target: basis === "ORDERS" ? Number(orders) : null }),
+    onSuccess: ({ target, order_target }) => {
+      toast.success(target ? `Target of ${p.name} is ${order_target ? `${order_target} orders` : inr(target)} from ${monthName(from)}` : `${p.name} has no target from ${monthName(from)}`);
       refresh(qc);
       onClose();
     },
@@ -108,12 +118,24 @@ function TargetDialog({ p, month, onClose }: { p: SetupPerson; month: string; on
           <DialogDescription>It holds from the month you pick until you set another.</DialogDescription>
         </DialogHeader>
         <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); if (ok && !save.isPending) save.mutate(); }}>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div role="radiogroup" aria-label="Target by" className="grid gap-2 sm:grid-cols-3">
+            {BASES.map((b) => (
+              <button key={b.key} type="button" role="radio" aria-checked={basis === b.key} onClick={() => setBasis(b.key)} className={cn("min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", basis === b.key ? "border-[#1d6ff2] bg-[#1d6ff2] text-white" : "bg-card hover:bg-muted")}>{b.label}</button>
+            ))}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-1 text-xs font-medium">From month<Input type="month" value={from} onChange={(e) => setFrom(e.target.value)} required /></label>
             <label className="grid gap-1 text-xs font-medium">Monthly salary (₹)<Input type="number" inputMode="decimal" min="0" step="0.01" value={salary} onChange={(e) => setSalary(e.target.value)} required autoFocus /></label>
-            <label className="grid gap-1 text-xs font-medium">Times<Input type="number" inputMode="decimal" min="0.01" step="0.01" value={times} onChange={(e) => setTimes(e.target.value)} required /></label>
+            {basis === "AMOUNT" && <label className="grid gap-1 text-xs font-medium">Monthly target (₹)<Input type="number" inputMode="decimal" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required /></label>}
+            {basis === "ORDERS" && <label className="grid gap-1 text-xs font-medium">Orders in a month<Input type="number" inputMode="numeric" min="1" step="1" value={orders} onChange={(e) => setOrders(e.target.value)} required /></label>}
+            {basis !== "AMOUNT" && <label className="grid gap-1 text-xs font-medium">Times<Input type="number" inputMode="decimal" min="0.01" step="0.01" value={times} onChange={(e) => setTimes(e.target.value)} required /></label>}
           </div>
-          <p className="rounded-lg bg-[#1d6ff2]/10 px-3 py-2 text-sm">Monthly target: <strong className="tabular-nums">{ok ? inr(Math.round(Number(salary) * Number(times) * 100) / 100) : "–"}</strong>{ok && Number(salary) === 0 && ". A salary of 0 ends the target."}</p>
+          <p className="rounded-lg bg-[#1d6ff2]/10 px-3 py-2 text-sm">
+            Monthly target: <strong className="tabular-nums">{!ok ? "–" : basis === "ORDERS" ? `${Number(orders)} orders` : basis === "AMOUNT" ? inr(Number(amount)) : rupees}</strong>
+            {ok && basis === "SALARY" && Number(salary) === 0 && ". A salary of 0 ends the target."}
+            {ok && basis === "ORDERS" && <>. The incentive is on billing above {rupees}. Cancelled, free, general and lump sum orders are not counted.</>}
+            {basis === "AMOUNT" && ". The salary is for payroll only."}
+          </p>
           <DialogFooter className="gap-2 sm:space-x-0">
             <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>Close</Button>
             <Button type="submit" disabled={!ok || save.isPending}>{save.isPending && <Loader2 className="animate-spin" aria-hidden />} Save target</Button>
@@ -125,7 +147,7 @@ function TargetDialog({ p, month, onClose }: { p: SetupPerson; month: string; on
             <ul className="divide-y border-y text-sm">
               {p.history.map((h) => (
                 <li key={h.id} className="flex items-center gap-3 py-2">
-                  <span className="min-w-0 flex-1">From {monthName(h.from)}: <strong className="tabular-nums">{h.target ? inr(h.target) : "no target"}</strong><span className="block text-xs text-muted-foreground">{h.salary ? `${inr(h.salary)} times ${h.multiplier}` : ""}{h.set_by && `, by ${h.set_by}`}</span></span>
+                  <span className="min-w-0 flex-1">From {monthName(h.from)}: <strong className="tabular-nums">{h.target ? goalText(h) : "no target"}</strong><span className="block text-xs text-muted-foreground">{h.salary ? (h.basis === "AMOUNT" ? `Salary ${inr(h.salary)}` : `${inr(h.salary)} times ${h.multiplier}`) : ""}{h.set_by && `, by ${h.set_by}`}</span></span>
                   <Button size="icon" variant="ghost" aria-label={`Remove the target from ${monthName(h.from)}`} disabled={remove.isPending} onClick={() => askConfirm(`Remove the target from ${monthName(h.from)}?`) && remove.mutate(h.id)}><Trash2 aria-hidden /></Button>
                 </li>
               ))}

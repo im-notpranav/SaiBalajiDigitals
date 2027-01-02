@@ -1,9 +1,9 @@
 import { apiFetch } from "./client";
 import type { StaffDay, StaffPerson } from "./attendance";
 
-/** Corrections of a day, and leave of office staff. Anyone asks, only the Admin approves (owner, 2027-01-01). */
+/** Corrections of a day, leave of office staff, and permission to come late or leave early. Anyone asks, only the Admin approves (owner, 2027-01-01). */
 
-export type AttendanceAskKind = "TIMES" | "FULL_DAY" | "LEAVE";
+export type AttendanceAskKind = "TIMES" | "FULL_DAY" | "LEAVE" | "LATE" | "EARLY";
 export interface AttendanceRequest {
   id: number;
   /** "u12" for a CRM account, else the number on the machine. */
@@ -31,9 +31,9 @@ export interface AttendanceRequest {
   now?: StaffDay | null;
 }
 
-/** The signed-in person's requests, and for office staff their calendar. `linked`: the machine knows them. */
+/** The signed-in person's requests, and for office staff their calendar. `linked`: the machine knows them. `timing`: when their day begins and ends. */
 export const fetchMyAttendanceRequests = (month: string) =>
-  apiFetch<{ month: string; today: string; days: StaffDay[]; linked: boolean; requests: AttendanceRequest[] }>("/attendance-requests/mine", { params: { month } });
+  apiFetch<{ month: string; today: string; days: StaffDay[]; linked: boolean; timing: { in: string; out: string }; requests: AttendanceRequest[] }>("/attendance-requests/mine", { params: { month } });
 
 export const fetchWaitingAttendance = () => apiFetch<{ today: string; requests: AttendanceRequest[] }>("/attendance-requests", { params: { view: "waiting" } });
 

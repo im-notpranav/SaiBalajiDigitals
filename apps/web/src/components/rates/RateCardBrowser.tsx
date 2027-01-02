@@ -47,6 +47,8 @@ const statusOf = (r: RateCard) =>
       ? "waiting"
       : r.status.toLowerCase();
 
+/** Who answered a rate card, beside who made it (owner, 2027-01-02). Nothing while it waits, or when it was live as made. */
+const decidedBy = (r: RateCard) => (r.decider && r.status !== "PENDING" ? `${r.status === "REJECTED" ? "Rejected" : "Approved"} by ${r.decider.name}` : null);
 const belowBy = (r: RateCard, standard: number) =>
   `${inr(Number((standard - r.rate).toFixed(2)))} below`;
 
@@ -445,6 +447,7 @@ export function RateTable({
                 )}
                 <TableCell className={cn("text-muted-foreground", byColumn)}>
                   {r.creator?.name ?? "—"}
+                  {decidedBy(r) && <div className="whitespace-nowrap text-xs">{decidedBy(r)}</div>}
                 </TableCell>
                 {actions && (
                   <TableCell

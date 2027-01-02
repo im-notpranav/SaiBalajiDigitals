@@ -24,7 +24,7 @@ export function useToFixCount() {
   return fixes.data ? fixes.data.days.length + fixes.data.unknown.length + fixes.data.blanks.length + (waiting.data?.requests.length ?? 0) : undefined;
 }
 
-/** What needs someone (owner, 2027-01-01): requests, days without a time out, days that say nothing, and unknown numbers. */
+/** What needs someone (owner, 2027-01-01): requests, days without a time in or out, days that say nothing, and unknown numbers. */
 export function ToFix({ onMachine }: { onMachine: () => void }) {
   const role = useAuth().user?.role;
   const asks = seesRequests(role);
@@ -47,12 +47,12 @@ export function ToFix({ onMachine }: { onMachine: () => void }) {
         </section>
       )}
       {days.length > 0 && (
-        <Panel title={`No time out (${days.length})`} description="Each counts as a half day until the Admin approves the right time. The employee can ask from their own calendar." className="[&_h3]:text-base">
+        <Panel title={`Login or logout missing (${days.length})`} description="Each counts as a half day until the Admin approves the right time. The employee can ask from their own calendar." className="[&_h3]:text-base">
           <ul className="divide-y">
             {days.map((p) => (
               <li key={`${p.key} ${p.day.day}`} className="flex flex-wrap items-center gap-3 py-2.5 text-sm">
                 <span className="min-w-0 flex-1 basis-48"><strong>{p.name}</strong><span className="block text-xs text-muted-foreground">{[roleLabel(p.role as UserRole), p.emp_code].filter(Boolean).join(" · ")}</span></span>
-                <span className="min-w-0 flex-1 basis-48">{dayName(p.day.day)}<span className="block text-xs tabular-nums text-muted-foreground">{p.day.source === "MACHINE" ? "Only punch" : "Logged in"} {clock(p.day.in_at, p.day.day)}</span></span>
+                <span className="min-w-0 flex-1 basis-48">{dayName(p.day.day)}<span className="block text-xs tabular-nums text-muted-foreground">{p.day.cut === "NO_IN" ? `Login missing, out ${clock(p.day.out_at, p.day.day)}` : `Logout missing, in ${clock(p.day.in_at, p.day.day)}`}</span></span>
                 {mayFix && <Button size="sm" variant="outline" onClick={() => setFix(p)}>{role === "ADMIN" ? "Put in the time" : "Ask the Admin"}</Button>}
               </li>
             ))}

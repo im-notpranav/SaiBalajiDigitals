@@ -56,6 +56,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/lib/auth-store";
+import { markOutgoing, type Outgoing } from "@/lib/chat-unsent";
 import { friendlyError } from "@/lib/friendly-error";
 import { cn } from "@/lib/utils";
 import { Composer } from "./Composer";
@@ -72,18 +73,6 @@ import { ChatAvatar, clock, dayLabel, mutedText, whoIs } from "./parts";
 import { RichText } from "./RichText";
 import { SearchPanel } from "./SearchPanel";
 import { VoicePlayer, type VoiceClip } from "./Voice";
-
-/** A message on its way, or one that could not be sent. */
-export interface Outgoing {
-  key: string;
-  room: number;
-  body: string;
-  voice?: VoiceClip;
-  reply?: ChatQuote | null;
-  mentions?: number[];
-  at: string;
-  state: "sending" | "sent" | "failed";
-}
 
 /** The message being answered, by chat: a private reply is started in another chat. */
 const replies = new Map<number, ChatQuote>();
@@ -407,6 +396,11 @@ export function Conversation({
   // The server gives back the key of an own message, so its waiting copy can go.
   const arrived = new Set(messages.map((m) => m.key).filter(Boolean));
   const waiting = outgoing.filter((o) => !arrived.has(o.key));
+  // One whose answer was lost on a bad signal did arrive: nothing is left to send.
+  const landed = outgoing.filter((o) => o.state === "failed" && arrived.has(o.key)).map((o) => o.key).join();
+  useEffect(() => {
+    if (landed) markOutgoing(landed.split(","), "sent");
+  }, [landed]);
 
   // Where "New messages" goes: the first one unread when the chat was opened. What arrives while
   // it is open needs no line, and answering takes the line away (null). With more unread than

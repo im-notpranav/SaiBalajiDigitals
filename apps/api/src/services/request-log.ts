@@ -211,7 +211,7 @@ const entries = (asker?: number) => join([
   sql`SELECT 'bank', id, 'BANK', ${noInt}, short_name, created_by, decided_by, ${none}, ${state(sql`status`)}, created_at, decided_at, reject_reason, ${none}, ${noSum} FROM "BankAccount" WHERE status <> 'ARCHIVED'`,
   sql`SELECT 'attendance', q.id, 'ATTENDANCE', ${noInt}, ${none}, q.asked_by, q.decided_by, ${none}, ${state(sql`q.status`)}, q.created_at, q.decided_at, q.decision_note,
       concat_ws(' · ', CASE WHEN q.user_id IS DISTINCT FROM q.asked_by THEN coalesce(u.name, p.name, q.number) END,
-        CASE q.kind::text WHEN 'TIMES' THEN 'Time correction' WHEN 'FULL_DAY' THEN 'Count as a full day' ELSE 'Leave' END,
+        CASE q.kind::text WHEN 'TIMES' THEN 'Time correction' WHEN 'FULL_DAY' THEN 'Count as present' WHEN 'LATE' THEN 'Late permission' WHEN 'EARLY' THEN 'Early permission' ELSE 'Leave' END,
         to_char(q.day, 'DD Mon YYYY') || CASE WHEN q.to_day > q.day THEN ' to ' || to_char(q.to_day, 'DD Mon YYYY') ELSE '' END,
         to_char(q.in_at + interval '330 minutes', 'HH12:MI am') || ' to ' || to_char(q.out_at + interval '330 minutes', 'HH12:MI am'), q.reason), ${noSum}
     FROM "AttendanceRequest" q LEFT JOIN "User" u ON u.id = q.user_id LEFT JOIN "BioPerson" p ON p.number = q.number`,

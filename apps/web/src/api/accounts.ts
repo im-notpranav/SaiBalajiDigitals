@@ -1,5 +1,5 @@
 import { apiDownload, apiFetch } from "./client";
-import type { BillingFigures, CashContact } from "./billing";
+import type { BillTags, BillingFigures, CashContact } from "./billing";
 
 /**
  * Accounts (owner, 2026-12-22): payments recorded on the order, apart from its bills, and bills
@@ -37,6 +37,7 @@ export interface PaymentOrderRow {
   bill_state: "requested" | "not_requested" | null;
   can_remind: boolean;
   reminded_at: string | null;
+  bill_tags?: BillTags | null;
 }
 
 export const fetchPaymentOrders = (q: string, state: PayFilter) =>
@@ -97,6 +98,7 @@ export interface BillRequest {
   days_waiting: number;
   order_value: number;
   can_bill_now: number;
+  bill_tags?: BillTags | null;
   stores: { id: number; s_no: number; store_name: string; location: string; installed_at: string | null; invoice_id: number | null }[];
 }
 
@@ -125,7 +127,7 @@ export const uploadBillFile = (id: number, file: File) =>
   });
 
 /** Accounts makes the bill the CSM asked for. Its file goes up first. */
-export const makeBill = (id: number, data: { invoice_no: string; bill_amount: number; tax_amount: number; billing_date: string; store_ids: number[] }) =>
+export const makeBill = (id: number, data: { invoice_no: string; bill_amount: number; tax_amount: number; billing_date: string; store_ids: number[]; promo_name?: string | null }) =>
   apiFetch(`/billing/requests/${id}/bill`, { method: "POST", data });
 
 /** Accounts sends a request back with a reason; the CSM takes theirs back without one. */
@@ -187,8 +189,7 @@ export const addPaper = (requestId: number, kind: PaperKind, file: File) =>
   });
 export const removePaper = (requestId: number, id: number) => apiFetch(`/billing/requests/${requestId}/papers/${id}`, { method: "DELETE" });
 
+export const opensInTab = (mime: string) => mime.startsWith("image/") || mime === "application/pdf";
 /** Photos and PDF open in a new tab; Word, Excel and PowerPoint files are downloaded. */
-export const openPaper = (requestId: number, p: BillPaper) => {
-  const url = `/billing/requests/${requestId}/papers/${p.id}`;
-  return p.mime.startsWith("image/") || p.mime === "application/pdf" ? openInTab(url) : apiDownload(url);
-};
+export const openFile = (url: string, mime: string) => (opensInTab(mime) ? openInTab(url) : apiDownload(url));
+export const openPaper = (requestId: number, p: BillPaper) => openFile(`/billing/requests/${requestId}/papers/${p.id}`, p.mime);

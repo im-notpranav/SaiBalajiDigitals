@@ -19,7 +19,7 @@ export const SHORTCUTS: { title: string; rows: [keys: string, does: string][] }[
     title: "Go to",
     rows: [
       ["Alt + M", "The menu. Up and Down move, Right opens a module, Enter opens the page"],
-      ["Ctrl + K", "Search anything: pages, orders, clients"],
+      ["Alt + Q or Ctrl + K", "Search the menu: pages, tabs and actions"],
       ["Alt + G", "Back to the page from the menu, header or chat"],
       ["Alt + S", "The search box of this page"],
       ["Alt + L", "The list. Press again for the next list"],
@@ -129,7 +129,7 @@ function goSearch() {
     visible(i) && !i.disabled && (i.type === "search" || /^(search|find|filter)\b/i.test(i.placeholder || i.getAttribute("aria-label") || ""));
   const inputs = root ? [...root.querySelectorAll("input")] : [];
   const box = inputs.find(isSearch) ?? (openDialog() ? undefined : headerSearch());
-  if (!box) return nothing("There is no search box here. Ctrl+K searches everything.");
+  if (!box) return nothing("There is no search box here. Alt+Q searches the menu.");
   focusOn(box);
   box.select();
 }
@@ -186,6 +186,25 @@ function goMenu() {
   if (to) focusOn(to);
 }
 
+/** The search box of the menu. On a small screen the menu is opened for it first. */
+function goMenuSearch() {
+  const open = openDialog();
+  if (open && !open.matches(NAV)) return;
+  const into = () => {
+    const box = [...document.querySelectorAll<HTMLInputElement>("[data-key='menu-search']")].find(visible);
+    if (!box) return false;
+    focusOn(box);
+    box.select();
+    return true;
+  };
+  if (into()) return;
+  const button = document.querySelector<HTMLElement>("[data-key='menu']");
+  if (!button || !visible(button)) return;
+  button.click();
+  let tries = 0;
+  const timer = setInterval(() => (into() || ++tries > 10) && clearInterval(timer), 50);
+}
+
 function goPager(next: boolean) {
   const word = next ? /^next( page)?$/i : /^prev(ious)?( page)?$/i;
   const root = scope();
@@ -223,6 +242,7 @@ function goChat() {
 /** `true`: works over an open dialog as well, inside it. */
 const ALT: Record<string, [act: () => void, inDialog: boolean]> = {
   KeyM: [goMenu, false],
+  KeyQ: [goMenuSearch, true],
   KeyG: [() => focusPage(), false],
   KeyS: [goSearch, true],
   KeyL: [goList, true],
@@ -233,7 +253,7 @@ const ALT: Record<string, [act: () => void, inDialog: boolean]> = {
     () => {
       const box = headerSearch();
       if (box) focusOn(box);
-      else nothing("Ctrl+K searches everything.");
+      else nothing("There is no order search here. Alt+Q searches the menu.");
     },
     false,
   ],

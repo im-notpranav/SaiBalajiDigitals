@@ -4,8 +4,8 @@ import type { ReportTab } from "@/api/reports";
 // app's first download, so it must not import the reports page, which brings the charts with it.
 
 /** The registers of the Reports menu, and the Super Admin's cost page (2026-12-28). */
-export type RegisterTab = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "targets" | "review" | "attendance" | "profit" | "costs";
-const REGISTERS: Record<RegisterTab, true> = { orders: true, unbilled: true, receivables: true, closed: true, loss: true, expenses: true, printing: true, targets: true, review: true, attendance: true, profit: true, costs: true };
+export type RegisterTab = "orders" | "unbilled" | "receivables" | "closed" | "loss" | "expenses" | "printing" | "targets" | "review" | "attendance" | "profit" | "costs" | "taxinvoices" | "papers";
+const REGISTERS: Record<RegisterTab, true> = { orders: true, unbilled: true, receivables: true, closed: true, loss: true, expenses: true, printing: true, targets: true, review: true, attendance: true, profit: true, costs: true, taxinvoices: true, papers: true };
 
 /** How a register is shown: the owner's simple and detailed views, and the dashboards around them (2026-12-30). */
 export type RegisterView = "simple" | "detailed" | "report" | "dashboard" | "clients" | "overdue" | "customer" | "totals" | "overview";

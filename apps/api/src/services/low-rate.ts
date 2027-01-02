@@ -87,6 +87,26 @@ export async function waitingLowRates(where: Prisma.OrderItemWhereInput = {}): P
   return [...orders.values()];
 }
 
+/** The latest lines decided, with who decided them (owner, 2027-01-02). A rate its CSM changed back is not a decision. */
+export async function decidedLowRates(take = 50) {
+  const items = await prisma.orderItem.findMany({
+    where: { low_rate_state: { in: ["APPROVED", "CHANGED"] }, low_rate_decided_by: { not: null }, low_rate_decided_at: { not: null }, order: NOT_CANCELLED },
+    select: {
+      id: true, s_no: true, media: true, rate: true, low_rate_asked: true, low_rate_state: true, low_rate_by: true, low_rate_decided_by: true, low_rate_decided_at: true,
+      order: { select: { id: true, order_no: true, client_name: true } }, orderStore: { select: { s_no: true, store_name: true } },
+    },
+    orderBy: [{ low_rate_decided_at: "desc" }, { id: "asc" }],
+    take: take * 2,
+  });
+  const decided = items.filter((i) => i.low_rate_state === "APPROVED" || i.low_rate_by !== i.low_rate_decided_by).slice(0, take);
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(decided.map((i) => i.low_rate_decided_by!))] } }, select: { id: true, name: true } })).map((u) => [u.id, u]));
+  return decided.map((i) => ({
+    id: i.id, order: i.order, store: `S${String(i.orderStore.s_no).padStart(2, "0")} ${i.orderStore.store_name}`, s_no: i.s_no, media: i.media,
+    asked: i.low_rate_asked == null ? null : Number(i.low_rate_asked), rate: Number(i.rate), approved: i.low_rate_state === "APPROVED",
+    decided_at: i.low_rate_decided_at, decided_by: people.get(i.low_rate_decided_by!) ?? null,
+  }));
+}
+
 /** Tells the approvers an order was made with rates below the standard. One notice per save. */
 export async function tellLowRates(orderId: number, by: { id: number; name: string }, itemIds?: number[]): Promise<void> {
   try {

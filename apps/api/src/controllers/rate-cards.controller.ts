@@ -11,6 +11,7 @@ import { notifyApprovers } from "../services/approval-alerts";
 import { resolveReturn, ReturnError, returnFailed, sendsBack, tellSentBack } from "../services/approval-returns";
 import { addDraft } from "../services/upload-drafts";
 import { emptyLookup, missingFrom, type MasterName } from "../utils/lookups";
+import { hidesOutward, outwardNames, pickableMedia } from "../utils/outward";
 import { sanitizeZodErrors } from "../utils/sanitize-errors";
 import { blockedClients, type RowProblem } from "../utils/upload-problems";
 import { withListChecks } from "../utils/order-template";
@@ -235,10 +236,10 @@ export const rateCardCount = async (_req: Request, res: Response) => {
 };
 
 /** GET /api/rate-cards/standards — the standard rate per line item, and those that vary by job. */
-export const listStandards = async (_req: Request, res: Response) => {
+export const listStandards = async (req: Request, res: Response) => {
   try {
     const media = await prisma.media.findMany({
-      where: { is_active: true, OR: [{ standard_rate: { not: null } }, { rate_varies: true }, { per_piece: true }] },
+      where: { is_active: true, AND: [pickableMedia(req.user!.role)], OR: [{ standard_rate: { not: null } }, { rate_varies: true }, { per_piece: true }] },
       select: { name: true, standard_rate: true, rate_varies: true, per_piece: true },
       orderBy: { name: "asc" },
     });
@@ -313,6 +314,7 @@ export const createRateCard = async (req: Request, res: Response) => {
         .json({ message: `${client.name}'s rate card is managed by its CSM or the admin.` });
     }
     if (item.rate_varies) return res.status(400).json({ message: `${item.name}: ${VARIES} Type it on each order.` });
+    if (hidesOutward(user.role) && (await outwardNames())(item.name)) return res.status(400).json({ message: `${item.name}: ${NO_OUTWARD_RATE}` });
     const from = parsed.data.effective_from ?? todayIST();
     // Only a rate below the standard waits.
     const gate = await rateGate(client.id);
@@ -406,6 +408,10 @@ export const askRatesAgain = async (back: ApprovalReturn, req: Request, res: Res
     if (items.has(item.id)) throw new ReturnError(400, `${item.name} is there twice.`);
     items.set(item.id, { name: item.name, rate: r.rate, from: r.effective_from ?? todayIST() });
   }
+  // It may have been on the card before it became an outward item.
+  const isOutward = hidesOutward(user.role) ? await outwardNames() : () => false;
+  const outward = [...items.values()].find((i) => isOutward(i.name));
+  if (outward) throw new ReturnError(400, `${outward.name}: ${NO_OUTWARD_RATE}`);
   const gate = await rateGate(client.id);
   const { made, waiting, wasWaiting } = await prisma.$transaction(async (tx) => {
     const wasWaiting = (await waitingCount(tx, client.id)) > 0;
@@ -584,15 +590,16 @@ function bulkTemplate(clients: string[], items: string[]): Buffer {
   return withListChecks(writeBook(wb), "xl/worksheets/sheet1.xml", checks, "that client's rates");
 }
 
+const NO_OUTWARD_RATE = "It is given out from stock and cannot be put on a CSM's order, so it takes no rate.";
 const CLIENT_HEADERS = ["Client", "Line item", "Current rate", "New rate", "Effective from"];
 
 /**
  * Every line item a card can hold: those this client orders most, then everyone, then A to Z, each
  * with how many order lines have it.
  */
-async function mediaByUse(clientName: string) {
+async function mediaByUse(clientName: string, role: string) {
   const [media, own, all] = await Promise.all([
-    prisma.media.findMany({ where: { is_active: true, rate_varies: false }, select: { name: true } }),
+    prisma.media.findMany({ where: { is_active: true, rate_varies: false, AND: [pickableMedia(role)] }, select: { name: true } }),
     prisma.orderItem.groupBy({
       by: ["media"],
       where: { order: { client_name: { equals: clientName, mode: "insensitive" } } },
@@ -630,7 +637,7 @@ export const rateCardLineItems = async (req: Request, res: Response) => {
       select: { name: true },
     }));
     if (!client) return res.status(403).json({ message: `${name || "This client"}'s rate card is managed by its CSM or the admin.` });
-    const items = await mediaByUse(client.name);
+    const items = await mediaByUse(client.name, req.user!.role);
     const bought = items.filter((m) => m.client);
     const most = items.filter((m) => !m.client && m.all).slice(0, MOST_USED);
     const shown = new Set([...bought, ...most]);
@@ -653,7 +660,7 @@ export const rateCardTemplate = async (req: Request, res: Response) => {
     if (!name) {
       const [clients, items] = await Promise.all([
         prisma.client.findMany({ where: rateCardClientWhere(req.user!), select: { name: true }, orderBy: { name: "asc" } }),
-        prisma.media.findMany({ where: { is_active: true, rate_varies: false }, select: { name: true }, orderBy: { name: "asc" } }),
+        prisma.media.findMany({ where: { is_active: true, rate_varies: false, AND: [pickableMedia(req.user!.role)] }, select: { name: true }, orderBy: { name: "asc" } }),
       ]);
       res.setHeader("Content-Disposition", "attachment; filename=Rate_Card_Template.xlsx");
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -667,7 +674,7 @@ export const rateCardTemplate = async (req: Request, res: Response) => {
       return res
         .status(403)
         .json({ message: `${name}'s rate card is managed by its CSM or the admin.` });
-    const [items, rates] = await Promise.all([mediaByUse(client.name), cardRatesFor(client.name)]);
+    const [items, rates] = await Promise.all([mediaByUse(client.name, req.user!.role), cardRatesFor(client.name)]);
     const rows = items.map((m) => [client.name, m.name, rates.get(m.name.toLowerCase())?.rate ?? "", "", ""]);
     const safe = client.name.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40);
     return sendBook(res, [CLIENT_HEADERS, ...rows], `Rate_Card_Template_${safe}.xlsx`, true);
@@ -806,6 +813,7 @@ export const importRateCards = async (req: Request, res: Response) => {
     const clientBy = new Map(clients.map((c) => [c.name.toLowerCase(), c]));
     const mayUse = new Set(mine.map((c) => c.id));
     const mediaBy = new Map(media.map((m) => [m.name.toLowerCase(), m]));
+    const isOutward = hidesOutward(user.role) ? await outwardNames() : () => false;
 
     const good: {
       row: number;
@@ -817,7 +825,7 @@ export const importRateCards = async (req: Request, res: Response) => {
       media: string;
     }[] = [];
     const errors: RowProblem[] = [];
-    /** Rows left off the card because the rate varies by job. */
+    /** Rows left off the card because the rate varies by job, or the item is given out from stock. */
     const skipped: { row: number; message: string }[] = [];
     const seen = new Map<string, number>();
     // Uploaded with ?drafts=1, a client with a name not in the Master Library waits whole as a draft.
@@ -852,6 +860,8 @@ export const importRateCards = async (req: Request, res: Response) => {
       if (!c) return wrong(`Client "${cName}" is not in the Master Library.`, cClient);
       if (!mayUse.has(c.id)) return wrong(`${c.name}'s rate card is managed by its CSM or the admin.`, cClient);
       if (!m) return wrong(`Line item "${mName}" is not in the Master Library.`, cMedia);
+      // Left out, not wrong: a card made before the rule may still list it.
+      if (isOutward(m.name)) return void skipped.push({ row, message: `${m.name}: ${NO_OUTWARD_RATE}` });
       if (m.rate_varies) return void skipped.push({ row, message: `${m.name}: ${VARIES}` });
       if (!(rate > 0)) wrong("Rate must be a number more than zero.", cRate);
       if (!from) wrong("Effective from must be a date like 2026-11-22.", cFrom);

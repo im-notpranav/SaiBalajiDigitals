@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 
 /**
  * The small chat window that stays open beside the work (owner, 2026-12-28): which chat it shows
- * and where it stands. Kept in this browser, so it is still there after a reload.
+ * and where it stands. Kept in this browser, so it is still there after a reload. The chat is not:
+ * chat always opens on the list, never on the last one (owner, 2027-01-02).
  */
 export interface ChatDockState {
   /** Whose it is: the next person to sign in here starts with it closed. */
@@ -24,7 +25,6 @@ function load(): ChatDockState {
     return {
       user: typeof saved.user === "number" ? saved.user : undefined,
       open: saved.open === true,
-      room: typeof saved.room === "number" ? saved.room : undefined,
       right: px(saved.right),
       bottom: px(saved.bottom),
     };
@@ -50,9 +50,9 @@ export function setChatDock(change: Partial<ChatDockState>) {
   listeners.forEach((fn) => fn());
 }
 
-/** Opens it for `user`, on the chat it last showed unless another is given. */
+/** Opens it for `user`, on the list of chats unless one chat is given. */
 export function openChatDock(user: number, room?: number) {
-  setChatDock({ user, open: true, room: room ?? (state.user === user ? state.room : undefined) });
+  setChatDock({ user, open: true, room });
 }
 
 /** The small window's state for this person. */

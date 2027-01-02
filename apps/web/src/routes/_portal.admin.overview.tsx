@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -18,6 +19,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { ErrorState, LoadingState } from "@/components/layout/PageStates";
 import { SectionHeading } from "@/components/dashboard/DashboardBits";
 import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@/lib/auth-store";
 import { inr } from "@/lib/format";
 import { useFy } from "@/lib/fy";
 import { cn } from "@/lib/utils";
@@ -30,10 +32,14 @@ export const Route = createFileRoute("/_portal/admin/overview")({
 /**
  * The Operations Head's home (change list 2026-12-12 C4): the order pipeline, the money, today's
  * field work and what waits on each team, with how long, on one page. View only: every figure opens the page
- * that holds the detail, where nothing can be changed either.
+ * that holds the detail, where nothing can be changed either. A Branch Manager gets the same page for the
+ * own branch (owner, 2027-01-02).
  */
 function OpsHeadOverview() {
   const fy = useFy();
+  const { user } = useAuth();
+  const manager = user?.role === "BRANCH_MANAGER";
+  const title = !manager ? "Overview" : user?.branch ? `${user.branch.name} Branch Overview` : "Branch Overview";
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["ops-head-overview"],
     queryFn: fetchOpsHeadOverview,
@@ -42,9 +48,13 @@ function OpsHeadOverview() {
 
   const header = (
     <PageHeader
-      title="Overview"
-      description={`Everything moving across the business, ${fy.label}. You can open every page; changes and approvals stay with the Admin and the teams.`}
-      crumbs={[{ label: "Overview" }]}
+      title={title}
+      description={
+        manager
+          ? `Everything moving in your branch, ${fy.label}. Approvals are made by the Admin in head office.`
+          : `Everything moving across the business, ${fy.label}. You can open every page; changes and approvals stay with the Admin and the teams.`
+      }
+      crumbs={[{ label: title }]}
       actions={
         <Badge variant="outline" className="gap-1.5 rounded-lg px-2.5 py-1 text-xs">
           <Eye className="h-3.5 w-3.5" /> View only
@@ -221,10 +231,7 @@ function OpsHeadOverview() {
                 <ul className="divide-y rounded-xl border">
                   {q.items.map((w) => (
                     <li key={w.key}>
-                      <Link
-                        to={w.to}
-                        className="flex items-center justify-between gap-3 px-3 py-2 text-sm transition-colors hover:bg-muted/40"
-                      >
+                      <WaitingLine to={manager && HEAD_OFFICE_ONLY.test(w.to) ? null : w.to}>
                         <span>{w.label}</span>
                         <span className="flex shrink-0 items-center gap-2">
                           {w.count > 0 && w.oldest && (
@@ -241,7 +248,7 @@ function OpsHeadOverview() {
                             {w.count}
                           </span>
                         </span>
-                      </Link>
+                      </WaitingLine>
                     </li>
                   ))}
                 </ul>
@@ -251,5 +258,18 @@ function OpsHeadOverview() {
         </section>
       </div>
     </div>
+  );
+}
+
+/** Pages where head office decides. A Branch Manager sees how much waits there and cannot open them. */
+const HEAD_OFFICE_ONLY = /^\/admin\/(approvals|master-library)/;
+
+function WaitingLine({ to, children }: { to: string | null; children: ReactNode }) {
+  const line = "flex items-center justify-between gap-3 px-3 py-2 text-sm";
+  if (!to) return <div className={line}>{children}</div>;
+  return (
+    <Link to={to} className={cn(line, "transition-colors hover:bg-muted/40")}>
+      {children}
+    </Link>
   );
 }

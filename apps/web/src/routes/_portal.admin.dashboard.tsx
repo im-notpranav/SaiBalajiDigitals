@@ -1,5 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo, useState } from "react";
+import { GiveJobButton } from "@/components/day-sheet/GiveJobButton";
+import { todayIst } from "@/components/day-sheet/days";
 import { LatePayments } from "@/components/dashboard/LatePayments";
 import { OmPendingBoard } from "@/components/dashboard/OmPendingBoard";
 import {
@@ -198,6 +200,7 @@ function AdminDashboardBody() {
     <>
       <PageHeader
         title={isOverseer(user?.role) ? "Dashboard" : "Admin Dashboard"}
+        actions={user?.role === "ADMIN" && <GiveJobButton day={todayIst()} />}
         help={
           <DashboardGuide>
             <p>

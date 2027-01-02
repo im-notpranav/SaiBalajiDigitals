@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { apiFetch } from "@/api/client";
 import { useAuth } from "@/lib/auth-store";
 import { friendlyError } from "@/lib/friendly-error";
+import { TICK } from "@/lib/note-tasks";
 import { askConfirm } from "@/lib/title-case";
 
 export const colours = {
@@ -78,9 +79,7 @@ export function bringBack(old: Draft, now: Draft): Draft {
 export const MAX_ITEMS = 200;
 export const ITEM_LENGTH = 500;
 export const BODY_LENGTH = 30000;
-
-/** In front of a finished item once the list is a note, so it is still finished when it is a list again. */
-const TICK = "✓ ";
+export const TITLE_LENGTH = 180;
 
 /** The note's lines as items of a list; a very long line becomes several, cut between words. */
 export const itemsOf = (text: string): NoteItem[] =>
@@ -228,16 +227,24 @@ export function useNoteActions() {
       ).then((ok) => ok && toast.success("Deleted for good"));
       return true;
     },
-    /** A pin or a tick, straight from the card. */
-    change(id: number, changes: Partial<Pick<Note, "items" | "pinned">>) {
-      const n = qc.getQueryData<NotesData>(all)?.notes.find((x) => x.id === id);
-      if (!n) return;
-      const next = { ...n, ...changes };
-      // Pinning a note one may only read changes nothing for the others, so it keeps its version.
+    /**
+     * A pin or a tick, straight from the card. `edit` gets the note as it is by then, with the tap
+     * before this one in it, so two quick taps both stay. It gives null when there is nothing to do.
+     */
+    change(id: number, edit: (n: Note) => Note | null, saved?: () => void) {
+      let next: Note | null = null;
       void run(
         id,
-        () => ({ ...next, version: n.version! + (n.edit ? 1 : 0) }),
-        () => saveNote(next),
+        (n) => {
+          next = edit(n);
+          // Pinning a note one may only read changes nothing for the others, so it keeps its version.
+          return next ? { ...next, version: n.version! + (n.edit ? 1 : 0) } : n;
+        },
+        async () => {
+          if (!next) return;
+          await saveNote(next);
+          saved?.();
+        },
       );
     },
   };

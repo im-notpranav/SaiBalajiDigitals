@@ -44,6 +44,7 @@ import { MobileNav } from "@/components/layout/Sidebar";
 import { BrandLockup, Logo } from "@/components/brand/Logo";
 import { useInstallApp } from "@/components/layout/InstallApp";
 import { PushMenuItem } from "@/components/notifications/PushAlerts";
+import { BackRefresh } from "@/components/layout/BackRefresh";
 import { BranchPicker } from "@/components/layout/BranchPicker";
 import { FyPicker } from "@/components/layout/FyPicker";
 
@@ -136,12 +137,15 @@ export function TopHeader() {
   };
 
   const compactTheme = user?.role !== "CLIENT" || (user?.branches?.length ?? 0) > 1;
+  // Head office with several branches: the one header with no room to spare on a phone.
+  const tight = (user?.branches?.length ?? 0) > 1;
 
   return (
     <header className="liquid-bar sticky top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top))] items-center gap-1 border-b bg-card/80 px-2 pt-[env(safe-area-inset-top)] backdrop-blur-xl sm:gap-3 sm:px-6">
       {/* The top inset is 0 except where the page runs under a status bar (viewport-fit=cover). */}
       {/* Below `lg` the sidebar rail is hidden, so this is the only way to navigate. */}
       {user && <MobileNav role={user.role} />}
+      {user && <BackRefresh role={user.role} tight={tight} />}
       {/* The mark alone on a phone — the wordmark costs ~140px the action buttons need. From
           `md` to `lg` (a tablet) the order search shows, so the mark alone again. */}
       <Link to="/" className="hidden shrink-0 min-[430px]:block lg:hidden" aria-label="Home">
@@ -168,7 +172,13 @@ export function TopHeader() {
         </div>
       )}
       <div className="flex-1 md:hidden" />
-      <div className="ml-auto flex shrink-0 items-center gap-0 sm:gap-2">
+      <div
+        className={cn(
+          "ml-auto flex shrink-0 items-center gap-0 sm:gap-2",
+          // Narrower buttons, and the two pickers without their arrows, so all of it fits on a phone.
+          tight && "max-sm:[&>.px-3]:px-2 max-sm:[&>.px-3>svg]:hidden max-sm:[&>.w-9]:w-8",
+        )}
+      >
         <BranchPicker />
         {/* Field staff work in today only, so they get no year picker (B6). */}
         {user && !FIELD_ROLES.includes(user.role) && user.role !== "CLIENT" && <FyPicker />}

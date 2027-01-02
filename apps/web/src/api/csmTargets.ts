@@ -3,17 +3,28 @@ import { apiFetch } from "./client";
 /** CSM targets and incentive (owner, 2026-12-30). A salary comes to the Super Admin alone. */
 
 export type IncentiveState = "NONE" | "OPEN" | "ELIGIBLE" | "NOT_ELIGIBLE" | "PAID";
+/** What a target is counted in (owner, 2027-01-02): salary times, a typed amount, or a number of orders. */
+export type TargetBasis = "SALARY" | "AMOUNT" | "ORDERS";
 export interface TargetRow {
   key: string;
   user_id: number | null;
   name: string;
+  branch: { id: number; name: string } | null;
   /** YYYY-MM */
   month: string;
+  /** Null without a target, and for the months of the owner's file. */
+  basis: TargetBasis | null;
+  /** A target in orders, and the orders made towards it; null on the other two. */
+  order_target: number | null;
+  orders_done: number | null;
+  /** The rupees the slabs work from, on every basis. */
   target: number | null;
   billed: number;
   credit: number;
   achieved: number;
+  /** Of the orders when the target is in orders, of the billing otherwise. */
   percent: number | null;
+  reached: boolean;
   excess: number;
   /** By the slabs. */
   calculated: number;
@@ -54,6 +65,8 @@ interface SetupEntry {
   from: string;
   salary: number;
   multiplier: number;
+  basis: TargetBasis;
+  order_target: number | null;
   target: number;
   set_by: string | null;
 }
@@ -88,7 +101,15 @@ export const fetchSlabs = () => apiFetch<{ slabs: Slab[] }>(`${BASE}/slabs`);
 export const saveSlabs = (slabs: Slab[]) => apiFetch<{ slabs: Slab[] }>(`${BASE}/slabs`, { method: "PUT", data: { slabs } });
 
 export const fetchTargetSetup = () => apiFetch<{ month: string; people: SetupPerson[] }>(`${BASE}/setup`);
-export const saveTarget = (userId: number, data: { from: string; salary: number; multiplier: number }) => apiFetch<{ target: number }>(`${BASE}/setup/${userId}`, { method: "PUT", data });
+export interface TargetInput {
+  from: string;
+  salary: number;
+  multiplier: number;
+  basis: TargetBasis;
+  target: number | null;
+  order_target: number | null;
+}
+export const saveTarget = (userId: number, data: TargetInput) => apiFetch<{ target: number; order_target: number | null }>(`${BASE}/setup/${userId}`, { method: "PUT", data });
 export const removeTarget = (id: number) => apiFetch(`${BASE}/setup/entries/${id}`, { method: "DELETE" });
 export const previewPast = (file: File) =>
   apiFetch<{ rows: PastPreviewRow[]; people: { id: number; name: string }[] }>(`${BASE}/past/preview`, { method: "POST", data: file, headers: { "Content-Type": "application/octet-stream" } });

@@ -2,6 +2,7 @@ import axios from "axios";
 import { MAYBE_SAVED_TEXT, friendlyError } from "@/lib/friendly-error";
 import { branchHeader } from "@/lib/branch";
 import { fyHeader } from "@/lib/fy";
+import { holdPage } from "@/lib/keep-page";
 import { askLowRateReason } from "@/lib/low-rate-ask";
 import { askTransport } from "@/lib/transport-ask";
 
@@ -23,13 +24,20 @@ apiClient.interceptors.request.use((config) => {
     const file = config.responseType === "blob" || (typeof FormData !== "undefined" && config.data instanceof FormData) || (typeof Blob !== "undefined" && config.data instanceof Blob);
     config.timeout = file ? 300_000 : reading ? 30_000 : 60_000;
   }
+  // A save, an upload or a download on its way: the page does not reload for a new version meanwhile.
+  (config as Held).letGo = (config.method ?? "get").toLowerCase() !== "get" || config.responseType === "blob" ? holdPage() : undefined;
   return config;
 });
+type Held = { letGo?: () => void };
 
 // Optionally add interceptors here
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    (response.config as Held).letGo?.();
+    return response;
+  },
   async (error) => {
+    (error?.config as Held | undefined)?.letGo?.();
     // A failed download arrives as a Blob; read it so the server's message is not lost.
     const data = error?.response?.data;
     if (typeof Blob !== "undefined" && data instanceof Blob && data.type.includes("json")) {

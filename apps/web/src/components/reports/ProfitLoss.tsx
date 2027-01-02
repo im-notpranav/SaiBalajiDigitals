@@ -81,7 +81,7 @@ function OrderDetails({ id }: { id: number }) {
                 {l.kind !== "Normal" && <Tag tone="orange">{l.kind}</Tag>}
               </div>
               <p className="text-sm tabular-nums text-muted-foreground">
-                {l.cost ? `${l.cost.per_piece ? plural(l.qty, "piece") : `${num(l.sft)} sft`} at a cost of ₹${num(l.cost.rate)}${l.cost.standard_used ? ". Standard rate used" : ""}` : "Its production cost is not typed yet"}
+                {l.cost?.from_stock ? "From stock, counted as material given" : l.cost?.share ? `${l.cost.share}% of its amount` : l.cost ? `${l.cost.per_piece ? plural(l.qty, "piece") : `${num(l.sft)} sft`} at a cost of ₹${num(l.cost.rate)}${l.cost.standard_used ? ". Standard rate used" : ""}` : "Its production cost is not typed yet"}
               </p>
               <p className="mt-1 text-sm tabular-nums">
                 Income {rs(l.income)}
@@ -112,6 +112,25 @@ function OrderDetails({ id }: { id: number }) {
             </li>
           ))}
         </ul>
+        {data.others.length > 0 && (
+          <>
+            <h4 className="mb-2 mt-4 font-semibold">Purchases, material and petty cash</h4>
+            <ul className="grid gap-2">
+              {data.others.map((c) => (
+                <li key={c.key} className="flex justify-between gap-3 rounded-lg border bg-card px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold">{c.what}</p>
+                    <p className="text-sm text-muted-foreground">{c.detail}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-bold tabular-nums">{rs(c.amount)}</p>
+                    <p className="text-sm text-muted-foreground">{day(c.on)}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
     </div>
   );
@@ -120,6 +139,9 @@ function OrderDetails({ id }: { id: number }) {
 const sumOf = <T,>(of: (r: T) => number) => (rows: T[]) => rs(rows.reduce((n, r) => n + of(r), 0));
 
 /** Like every total of the report: orders whose cost is missing are left out. */
+/** Purchases, material and petty cash of an order, in one figure; its details name each. */
+const otherSpend = (r: ProfitRow) => r.purchases + r.material + r.petty;
+
 const pricedSum = (of: (r: ProfitRow) => number) => (rows: ProfitRow[]) => sumOf(of)(rows.filter((r) => r.profit != null));
 
 function ProfitTable({ rows, running }: { rows: ProfitRow[]; running?: boolean }) {
@@ -140,6 +162,7 @@ function ProfitTable({ rows, running }: { rows: ProfitRow[]; running?: boolean }
         Income: { number: (r) => r.income, unit: "₹" },
         "Cost to make": { number: (r) => r.production, unit: "₹" },
         Payments: { number: (r) => r.payments, unit: "₹" },
+        Purchases: { number: (r) => otherSpend(r), unit: "₹" },
         "All expenses": { number: (r) => r.expenses, unit: "₹" },
         "Profit or loss": { number: (r) => r.profit, unit: "₹" },
         Result: (r) => (r.profit == null ? "Cost missing" : r.profit < 0 ? "Loss" : "Profit"),
@@ -149,7 +172,7 @@ function ProfitTable({ rows, running }: { rows: ProfitRow[]; running?: boolean }
         { heads: ["Client", "CSM"], width: 18, cell: (r) => <><Who client={r.client} csm={r.csm} /><Cases cases={r.cases} /></> },
         { heads: ["Income"], width: 13, align: "right", tone: "key", cell: (r) => <><Rs v={r.income} strong />{r.write_off > 0 && <Sub>{rs(r.write_off)} written off</Sub>}</>, total: pricedSum((r) => r.income) },
         { heads: ["Cost to make"], width: 13, align: "right", cell: (r) => <Rs v={r.production} />, total: pricedSum((r) => r.production) },
-        { heads: ["Payments"], width: 13, align: "right", cell: (r) => <><Rs v={r.payments} />{r.expected > 0 && <Sub>{rs(r.expected)} expected</Sub>}</>, total: pricedSum((r) => r.payments) },
+        { heads: ["Payments", "Purchases"], width: 13, align: "right", cell: (r) => <><Rs v={r.payments} />{r.expected > 0 && <Sub>{rs(r.expected)} expected</Sub>}{otherSpend(r) !== 0 && <Sub>{rs(otherSpend(r))} purchases and petty cash</Sub>}</>, total: (all) => <>{pricedSum((r) => r.payments)(all)}<Sub className="font-normal">{pricedSum(otherSpend)(all)} purchases and petty cash</Sub></> },
         { heads: ["All expenses"], width: 13, align: "right", tone: "money", cell: (r) => <Rs v={r.expenses} strong />, total: pricedSum((r) => r.expenses) },
         { heads: ["Profit or loss", "Result"], width: 16, align: "right", cell: (r) => <Result r={r} />, total: sumOf((r) => r.profit ?? 0) },
       ]}
@@ -225,6 +248,9 @@ export function ProfitLossView({ data, onCosts }: { data: ProfitAndLoss; onCosts
               { label: "Income", amount: t.income, total: true },
               { label: "Cost to make", amount: t.production },
               { label: "Order payments", amount: t.payments },
+              { label: "Order purchases", amount: t.purchases },
+              { label: "Material given", amount: t.material },
+              { label: "Petty cash on orders", amount: t.petty },
               { label: "Profit from orders", amount: t.order_profit, total: true },
               ...data.company.map((c) => ({ label: c.kind, amount: c.amount })),
               ...(data.whole ? [{ label: t.net < 0 ? "Net loss" : "Net profit", amount: t.net, total: true }] : []),
